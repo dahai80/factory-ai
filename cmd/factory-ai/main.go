@@ -46,6 +46,10 @@ const (
 	dbFilename   = "factory-ai.db"
 	sockFilename = "factory-ai.sock"
 
+	// daemonVersion is stamped by the release workflow via -ldflags and
+	// printed by --version (the Homebrew formula's test block uses it).
+	daemonVersion = "0.1.0"
+
 	// Channel-bridge sidecar (M2 task 8): the script ships in this repo under
 	// sidecar/channel-bridge; the poller cadence is fixed at one minute.
 	emailSeenRel = "email-seen.json"
@@ -330,8 +334,13 @@ func main() {
 	dirFlag := flag.String("dir", "", "data root directory (overrides FUSION_FACTORY_AI_DIR)")
 	configRootFlag := flag.String("config-root", "", "configuration root directory (empty = <dir>/config)")
 	socketFlag := flag.String("socket", "", "UDS path override (empty = <dir>/factory-ai.sock)")
+	versionFlag := flag.Bool("version", false, "print the daemon version and exit")
 	studioSockFlag := flag.String("studio-sock", "", "agent-studio UDS path (empty = FUSION_STUDIO_SOCKET or /tmp/fusion-studio.sock)")
 	flag.Parse()
+	if *versionFlag {
+		fmt.Println(daemonVersion)
+		return
+	}
 
 	dir, err := resolveDir(*dirFlag)
 	if err != nil {
