@@ -1,0 +1,6 @@
+dist/
+py/factory_ai_sidecar/bin/
+py/factory_ai_sidecar/sidecar/
+py/factory_ai_sidecar/launcher.py
+py/factory_ai_sidecar/__init__.py
+README.md
