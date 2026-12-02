@@ -1,0 +1,18 @@
+currency: CNY
+variance_threshold_pct: 20
+roles:
+    launch:
+        hourly_rate: 0
+        unit: CNY/hour
+    prd:
+        hourly_rate: 0
+        unit: CNY/hour
+    req:
+        hourly_rate: 0
+        unit: CNY/hour
+    rnd:
+        hourly_rate: 0
+        unit: CNY/hour
+    valid:
+        hourly_rate: 0
+        unit: CNY/hour

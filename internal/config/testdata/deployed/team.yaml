@@ -1,0 +1,26 @@
+workers:
+    - name: req
+      cli: claude
+      provider_policy: local-only
+      model_family: glm
+      work_dir: ~/.fusion/factory-ai/workers/req
+    - name: prd
+      cli: claude
+      provider_policy: cloud-allowed-with-approval
+      model_family: glm
+      work_dir: ~/.fusion/factory-ai/workers/prd
+    - name: rnd
+      cli: fusion-code
+      provider_policy: cloud-allowed-with-approval
+      model_family: glm
+      work_dir: ~/.fusion/factory-ai/workers/rnd
+    - name: valid
+      cli: codex
+      provider_policy: local-only
+      model_family: kimi
+      work_dir: ~/.fusion/factory-ai/workers/valid
+    - name: launch
+      cli: opencode
+      provider_policy: local-only
+      model_family: glm
+      work_dir: ~/.fusion/factory-ai/workers/launch

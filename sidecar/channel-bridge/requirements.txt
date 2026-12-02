@@ -1,0 +1,7 @@
+# fusion-channel is consumed as an in-tree editable path dependency (never
+# from a public index). Path is relative to this requirements.txt:
+# factory-ai/sidecar/channel-bridge -> /Users/dahai/fusion/fusion-channel.
+# The shared workspace venv at the repo root already has it installed via
+# `pip install -e ".[test]"`; this file documents the constraint for
+# standalone sidecar environments.
+-e ../../../../fusion-channel
