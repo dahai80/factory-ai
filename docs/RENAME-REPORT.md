@@ -35,5 +35,5 @@ Date: 2026-12-02. Design: `docs/superpowers/specs/2026-12-02-bizplane-to-factory
   (`web/src/pipeline/TeamBindingPanel.tsx`): the agent-studio team is
   registered and bound under that name in live state; renaming it would
   orphan the binding. It is a deployed key, not a service identity.
-- Keychain item rename (`bizplane-email-imap` → `factory-ai-email-imap`)
+- Keychain item rename (`bizplane-email-imap` → `email-imap`)
   happens in the data-migration step, not in this repo.

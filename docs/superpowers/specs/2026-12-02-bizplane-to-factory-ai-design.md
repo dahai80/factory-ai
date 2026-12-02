@@ -30,7 +30,7 @@ default paths resolve out of the box.
 | data dir `~/.fusion/business` | `~/.fusion/factory-ai` |
 | socket/pid/log/db `bizplane.*` | `factory-ai.*` |
 | env `FUSION_BIZPLANE_*` / `FUSION_BUSINESS_*` | `FUSION_FACTORY_AI_*` (IMAP credential override becomes single-prefix `FUSION_FACTORY_AI_EMAIL_IMAP`) |
-| keychain item `bizplane-email-imap` | `factory-ai-email-imap` (secret copied to the new item name) |
+| keychain item `bizplane-email-imap` | `email-imap` (secret copied to the new item name) |
 | console config section `bizplane` | `factory_ai` |
 | console default start script `~/fusion/business/bizplane/scripts/start.sh` | `~/fusion/factory-ai/scripts/start.sh` |
 | config root `~/fusion/business` (the business checkout) | default `<dir>/config` (config now ships with the repo; override via `--config-root` / `FUSION_FACTORY_AI_CONFIG_ROOT`) |

@@ -324,7 +324,7 @@ finished_at`），并在 `(project_id, stage)` 上建索引。
   至少评估一次（正常路径恰好一次）——修改选择规则不会重扫已清完的历史。
   残余崩溃窗口（明确、已接受）：若在 sidecar 游标推进与 Go 侧
   `lead.create` 提交之间崩溃，该批邮件会丢失。
-- **凭据引用一律为裸钥匙串服务名**（如 `factory-ai-email-imap`）：不允许
+- **凭据引用一律为裸钥匙串服务名**（如 `email-imap`）：不允许
   `keychain:` 前缀，也不允许内嵌 `://` 的 URL。`sources/*.yaml` 与
   `outbound.yaml` 的校验都会拒绝其他写法——sidecar 用
   `security find-generic-password -s <ref> -w` 与 `FUSION_FACTORY_AI_*`
