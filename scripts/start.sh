@@ -14,6 +14,7 @@ CONFIG_ROOT="${FUSION_FACTORY_AI_CONFIG_ROOT:-}"
 LOGS_DIR="$DIR/logs"
 PID_FILE="$LOGS_DIR/factory-ai.pid"
 LOG_FILE="$LOGS_DIR/factory-ai.log"
+SOCK_FILE="$DIR/factory-ai.sock"
 
 resolve_binary() {
     for candidate in "$MODULE_DIR/bin/factory-ai"; do
@@ -61,8 +62,23 @@ do_start() {
     fi
     if is_running; then
         pid="$(cat "$PID_FILE")"
-        echo "factory-ai already running (pid $pid)"
-        return 0
+        # A live pid with a missing socket file is a zombie: another daemon
+        # instance that shared this socket path was killed and its shutdown
+        # unlinked the file. Restart so the daemon rebinds.
+        if [ ! -S "$SOCK_FILE" ]; then
+            echo "pid $pid alive but socket missing ($SOCK_FILE) — restarting to rebind"
+            kill "$pid" 2>/dev/null
+            i=0
+            while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 50 ]; do
+                sleep 0.1
+                i=$((i + 1))
+            done
+            kill -9 "$pid" 2>/dev/null
+            rm -f "$PID_FILE"
+        else
+            echo "factory-ai already running (pid $pid)"
+            return 0
+        fi
     fi
     bin="$(resolve_binary)" || return 1
     nohup "$bin" --dir "$DIR" ${CONFIG_ROOT:+--config-root "$CONFIG_ROOT"} >> "$LOG_FILE" 2>&1 &
