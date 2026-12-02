@@ -13,10 +13,10 @@ class FactoryAi < Formula
   # Prebuilt Go daemon per architecture; the sidecar runs in the venv below.
   if Hardware::CPU.arm?
     url "https://github.com/dahai80/factory-ai/releases/download/v0.1.0/factory-ai-v0.1.0-darwin-arm64.tar.gz"
-    sha256 "ARM64_TARBALL_SHA256"
+    sha256 "7d0823ff862201dc475e2bad3cfe6ad3187e28ba5aa6917dde0831fc642ca405"
   else
     url "https://github.com/dahai80/factory-ai/releases/download/v0.1.0/factory-ai-v0.1.0-darwin-amd64.tar.gz"
-    sha256 "AMD64_TARBALL_SHA256"
+    sha256 "e7ec21664001b926bd83bf0402f905d0c3d85e1811caff7dcf5c685a7436696e"
   end
 
   depends_on "python@3.12"
