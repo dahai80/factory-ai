@@ -1,0 +1,34 @@
+# Platform source (M2 task 9, connector v1 - deliberately dormant).
+# Deployed config root file - untracked, like the other deployed configs.
+# Empty credential = polling disabled (dormant): the poller logs one line
+# at startup and readiness P5 reports the source as dormant.
+#
+# DORMANT-UNTIL-WIRED: v1 ships connector code and tests only. Filling in
+# the config below does NOT activate a working source today - the poller
+# would start, fail its first token step, and stay degraded, because none
+# of the wiring below exists yet. Activation requires ALL of:
+#   1. Credential injection: the poller's client secret and initial
+#      refresh-token fields are never populated by any code path in v1
+#      (main.go wires no secret/token provisioning). A keychain/env read
+#      plus an initial token-provisioning step must be added at activation.
+#   2. Register an OAuth application on the platform developer portal
+#      (authorization-code flow; redirect URI only needed for the manual
+#      code copy - no callback listener runs in v1).
+#   3. api_base + oauth block below + credential:, and a contract server
+#      that actually implements the recorded endpoint shapes (M2 task 9
+#      report) - v1 has only contract-tested the client side against
+#      mocks.
+# Until 1 (and a real server) exist, this source stays dormant by design;
+# do not treat config completion as activation.
+kind: platform
+credential: ""
+api_base: ""
+poll_interval: 1m
+poll_limit: 50
+selection:
+  query: ""
+oauth:
+  client_id: ""
+  authorize_url: ""
+  token_url: ""
+  scopes: []
