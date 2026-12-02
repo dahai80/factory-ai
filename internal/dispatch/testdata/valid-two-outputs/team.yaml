@@ -1,0 +1,11 @@
+workers:
+    - name: req
+      cli: claude
+      provider_policy: local-only
+      model_family: glm
+      work_dir: ~/.fusion/factory-ai/workers/req
+    - name: rev
+      cli: codex
+      provider_policy: cloud-allowed-with-approval
+      model_family: kimi
+      work_dir: ~/.fusion/factory-ai/workers/rev

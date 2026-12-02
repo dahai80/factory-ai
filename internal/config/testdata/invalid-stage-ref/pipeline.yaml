@@ -1,0 +1,62 @@
+gates:
+    - id: G1
+      type: human
+    - id: G1b
+      type: human+review
+    - id: G2
+      type: review
+stages:
+    - id: S0
+      role: req
+      gates: []
+      inputs: []
+      outputs:
+          - requirements-brief
+      reviews: []
+    - id: S1
+      role: auditor
+      gates:
+          - G1
+          - G1b
+      inputs:
+          - requirements-brief
+      outputs:
+          - quote
+          - award-plan
+      reviews:
+          - quote
+    - id: S2
+      role: rnd
+      gates: []
+      inputs:
+          - award-plan
+      outputs:
+          - delivery-plan
+      reviews: []
+    - id: S3
+      role: rnd
+      gates: []
+      inputs:
+          - delivery-plan
+      outputs:
+          - acceptance-pack
+      reviews:
+          - acceptance-pack
+    - id: S4
+      role: valid
+      gates:
+          - G2
+      inputs:
+          - acceptance-pack
+      outputs:
+          - acceptance-report
+      reviews:
+          - acceptance-report
+    - id: S5
+      role: launch
+      gates: []
+      inputs:
+          - acceptance-report
+      outputs:
+          - launch-checklist
+      reviews: []

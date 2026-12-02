@@ -1,0 +1,21 @@
+gates:
+    - id: G0
+      type: human+review
+stages:
+    - id: S0
+      role: req
+      gates:
+          - G0
+      inputs: []
+      outputs:
+          - requirements-brief
+      reviews:
+          - review-s0.md
+    - id: S1
+      role: rev
+      gates: []
+      inputs:
+          - requirements-brief
+      outputs:
+          - quote
+      reviews: []
