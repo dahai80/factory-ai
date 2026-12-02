@@ -1,0 +1,18 @@
+# Email source (channel-bridge sidecar). Template — fill in before the
+# email leg goes live. Provision the keychain item:
+#   security add-generic-password -s email-imap -a factory-ai -w
+# (or export FUSION_FACTORY_AI_EMAIL_IMAP=<password> for headless hosts).
+kind: email
+credential: email-imap
+host: imap.qq.com
+username: you@example.com
+folder: INBOX
+poll_limit: 20
+# Selection rules (OR-combined, case-insensitive substring on the named
+# field): operator-approved sender list — only mail from these addresses is
+# eligible for lead intake. Polling stays disabled (fail-closed) until at
+# least one rule is declared, e.g.:
+# rules:
+#     - {field: from, matches: "noreply@notifications.freelancer.com"}
+#     - {field: from, matches: "donotreply@upwork.com"}
+rules: []

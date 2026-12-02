@@ -1,0 +1,17 @@
+# Outbound (SMTP) template: draft-only until transmit is enabled. Send
+# writes .eml drafts under the data root; enabling transmit requires a real
+# smtp_host + provisioned keychain credential.
+smtp_host: smtp.example.local
+smtp_port: 25
+from: pipeline-test@example.local
+credential: outbound-smtp-test
+# Weekly commercial report: self-send target is the operator's own fixed
+# address (exempt from hash-bound approvals); credential is a keychain ref.
+report:
+    to: operator@example.local
+    credential: outbound-smtp-test
+    interval: 168h
+username: ""
+transmit:
+    enabled: false
+    credential: ""

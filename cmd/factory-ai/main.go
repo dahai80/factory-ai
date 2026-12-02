@@ -34,6 +34,7 @@ import (
 	"github.com/dahai80/factory-ai/internal/report"
 	"github.com/dahai80/factory-ai/internal/retro"
 	"github.com/dahai80/factory-ai/internal/rpc"
+	"github.com/dahai80/factory-ai/internal/seed"
 	"github.com/dahai80/factory-ai/internal/sidecar"
 	"github.com/dahai80/factory-ai/internal/sm"
 	"github.com/dahai80/factory-ai/internal/store"
@@ -345,6 +346,14 @@ func main() {
 	dbPath := filepath.Join(dir, dbFilename)
 	log.Printf("factory-ai: starting dir=%s config_root=%s socket=%s studio_sock=%s db=%s",
 		dir, configRoot, sockPath, studioSock, dbPath)
+
+	// First-run bootstrap: write the default template set into a fresh
+	// config root (additive only — deployed files are never overwritten).
+	// PyPI / Homebrew installs ship no config directory, and the probes
+	// then guide the operator to the placeholders that need real values.
+	if _, err := seed.Seed(configRoot); err != nil {
+		log.Fatalf("factory-ai: %v", err)
+	}
 
 	cfg, err := config.Load(configRoot)
 	if err != nil {
