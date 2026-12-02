@@ -361,7 +361,7 @@ on the next use after a failure (the fusion-console harness sidecar pattern).
   accepted): a crash between the sidecar cursor advance and the Go-side
   `lead.create` commit drops that one batch.
 - **Credential references are bare keychain service names** (e.g.
-  `factory-ai-email-imap`): no `keychain:` scheme prefix, no inline `://` URL.
+  `email-imap`): no `keychain:` scheme prefix, no inline `://` URL.
   Both `sources/*.yaml` and `outbound.yaml` validation reject anything else
   — the sidecar looks the secret up with
   `security find-generic-password -s <ref> -w` and the scoped
