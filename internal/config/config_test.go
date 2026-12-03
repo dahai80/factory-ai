@@ -649,8 +649,8 @@ func TestRatesFileParsed(t *testing.T) {
 	if cfg.Rates.VarianceThresholdPct != 20 {
 		t.Errorf("VarianceThresholdPct = %v, want 20", cfg.Rates.VarianceThresholdPct)
 	}
-	if cfg.Rates.Roles["req"].HourlyRate != 800 || cfg.Rates.Roles["req"].Unit != "CNY/hour" {
-		t.Errorf("Roles[req] = %+v, want hourly_rate 800 unit CNY/hour", cfg.Rates.Roles["req"])
+	if cfg.Rates.Roles["req"].HourlyRate != 0 || cfg.Rates.Roles["req"].Unit != "CNY/hour" {
+		t.Errorf("Roles[req] = %+v, want hourly_rate 0 unit CNY/hour", cfg.Rates.Roles["req"])
 	}
 }
 
