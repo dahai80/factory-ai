@@ -64,6 +64,25 @@ to `<dir>/logs/`):
 ./scripts/start.sh start | stop | status | restart
 ```
 
+## Install (PyPI / Homebrew)
+
+Prebuilt releases ship through two channels; both resolve the sidecar
+interpreter automatically:
+
+```bash
+pip install fusion-factory-ai        # per-platform wheels (command: factory-ai)
+brew install dahai80/fusion-mlx/factory-ai   # Homebrew tap (tarball + venv sidecar)
+```
+
+The wheel's `factory-ai` console script execs the bundled Go binary with
+`--dir ~/.fusion/factory-ai` (override: `FUSION_FACTORY_AI_DIR`) and pins
+`FUSION_FACTORY_AI_SIDECAR_PYTHON` to its own interpreter. A tag push
+(`v*`) builds the tarballs and wheels via `.github/workflows/release.yml`
+and publishes the wheels to PyPI via Trusted Publishing. New releases:
+bump the version in `packaging/pyproject.toml`, push the tag, then stamp
+the tarball sha256s into `packaging/homebrew/factory-ai.rb` and update
+the tap formula.
+
 ### Flags and environment
 
 | Flag | Default | Resolution order |
