@@ -140,6 +140,10 @@ type Worker struct {
 	// ModelTier is the studio kernel tier hint: "" (policy decides),
 	// "cheap" or "strong".
 	ModelTier string `yaml:"model_tier,omitempty"`
+	// Model pins the role to one model the studio gateway serves (for
+	// example the model of one of the operator's console workers); "" keeps
+	// the gateway default. Passed as the teams.register member "model".
+	Model string `yaml:"model,omitempty"`
 	// BudgetTokens is the per-run member token budget; 0 = default.
 	BudgetTokens int `yaml:"budget_tokens,omitempty"`
 	// MaxConcurrency is the member's parallel run limit; 0 = 1.
@@ -161,6 +165,7 @@ const (
 	MaxWorkerRunTimeoutMins = 240
 	MaxWorkerContextBytes   = 8 * 1024
 	MaxWorkerToolAllowlist  = 64
+	MaxWorkerModelBytes     = 200
 )
 
 var (
@@ -190,6 +195,9 @@ func ValidateWorker(w Worker) error {
 	}
 	if !validModelTiers[w.ModelTier] {
 		return fmt.Errorf("worker %q has invalid model_tier %q (want empty, cheap or strong)", w.Name, w.ModelTier)
+	}
+	if len(w.Model) > MaxWorkerModelBytes || strings.ContainsAny(w.Model, " \t\r\n") {
+		return fmt.Errorf("worker %q has invalid model %q (no spaces, at most %d bytes)", w.Name, w.Model, MaxWorkerModelBytes)
 	}
 	if !validPermissionModes[w.PermissionMode] {
 		return fmt.Errorf("worker %q has invalid permission_mode %q", w.Name, w.PermissionMode)
