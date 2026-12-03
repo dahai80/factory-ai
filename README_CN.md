@@ -60,6 +60,23 @@ go test ./...                                    # 单元 + e2e 冒烟测试
 ./scripts/start.sh start | stop | status | restart
 ```
 
+## 安装（PyPI / Homebrew）
+
+预编译发布走两个渠道，均自动解析 sidecar 解释器：
+
+```bash
+pip install fusion-factory-ai        # 分平台 wheel（命令名：factory-ai）
+brew install dahai80/fusion-mlx/factory-ai   # Homebrew tap（tarball + venv sidecar）
+```
+
+wheel 的 `factory-ai` console script 以 `--dir ~/.fusion/factory-ai`
+（可用 `FUSION_FACTORY_AI_DIR` 覆盖）启动内置 Go 二进制，并把
+`FUSION_FACTORY_AI_SIDECAR_PYTHON` 固定到自身解释器。推送 `v*` tag 触发
+`.github/workflows/release.yml` 构建 tarball 与 wheel，wheel 经 Trusted
+Publishing 发布到 PyPI。发新版：改 `packaging/pyproject.toml` 版本 → 推
+tag → 把 tarball sha256 回填 `packaging/homebrew/factory-ai.rb` 并更新
+tap formula。
+
 ### Flag 与环境变量
 
 | Flag | 默认值 | 解析顺序 |
