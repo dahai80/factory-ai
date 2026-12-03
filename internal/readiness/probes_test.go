@@ -75,7 +75,7 @@ stages:
 	write("sources/email.yaml", `kind: email
 credential: factory-ai-email-imap
 host: imap.example.com
-username: leads@example.com
+username: leads@corp.example.net
 folder: INBOX
 rules:
   - field: subject
@@ -612,6 +612,51 @@ func TestProbeRerunsSingleProbe(t *testing.T) {
 	}
 }
 
+// TestP4DraftOnlyPlaceholder pins the draft-only semantics for a seeded
+// outbound config (issue #3): placeholder SMTP host/from means transmit is
+// intentionally unconfigured — P4 passes with a draft-only detail, and the
+// dry-run draft is a single fixed file overwritten on each probe instead of
+// accumulating timestamped copies.
+func TestP4DraftOnlyPlaceholderAndIdempotentDraft(t *testing.T) {
+	svc, _, leads := newTestService(t, "")
+
+	it := svc.Probe(P4)
+	if it.Status != StatusPass || !strings.Contains(it.Detail, "draft-only:") {
+		t.Fatalf("want P4 draft-only pass on placeholder SMTP, got %s (%s)", it.Status, it.Detail)
+	}
+
+	draft := filepath.Join(leads, draftsDirName, "readiness-dry-run.md")
+	if _, err := os.Stat(draft); err != nil {
+		t.Fatalf("draft file missing: %v", err)
+	}
+
+	// Second probe overwrites the same file — no timestamped accumulation.
+	if it := svc.Probe(P4); it.Status != StatusPass {
+		t.Fatalf("re-probe P4 pass, got %s (%s)", it.Status, it.Detail)
+	}
+	entries, err := os.ReadDir(filepath.Join(leads, draftsDirName))
+	if err != nil {
+		t.Fatalf("read drafts dir: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "readiness-dry-run.md" {
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("want exactly one readiness-dry-run.md, got %v", names)
+	}
+
+	// A fully configured outbound stays on the original live path.
+	path := filepath.Join(svc.configRoot(), outboundFile)
+	if err := os.WriteFile(path, []byte("smtp_host: smtp.corp.example.net\nsmtp_port: 587\nfrom: biz@corp.example.net\ncredential: smtp-biz\n"), 0o644); err != nil {
+		t.Fatalf("write live outbound.yaml: %v", err)
+	}
+	it = svc.Probe(P4)
+	if it.Status != StatusPass || strings.Contains(it.Detail, "draft-only:") {
+		t.Fatalf("want live P4 pass without draft-only wording, got %s (%s)", it.Status, it.Detail)
+	}
+}
+
 func TestProbeUnknownID(t *testing.T) {
 	svc, _, _ := newTestService(t, "")
 	it := svc.Probe("P9")
@@ -724,18 +769,46 @@ func TestEmailReadinessDegradedWhenSidecarDown(t *testing.T) {
 	}
 }
 
-// TestP1EmailLegFailsWithoutRules pins the fail-closed rule gate: an email
-// source without selection rules means polling never runs and the email leg
-// degrades with an explicit detail.
-func TestP1EmailLegFailsWithoutRules(t *testing.T) {
+// TestP1DormantWithoutRulesOrPlaceholder pins the dormant semantics for a
+// seeded email source (issue #2): no selection rules or a placeholder
+// account means polling is intentionally unconfigured — P1 passes with an
+// explicit dormant detail instead of failing closed. A live source (real
+// account + rules) must still route through the health check.
+func TestP1DormantWithoutRulesOrPlaceholder(t *testing.T) {
 	svc, _, _ := newTestService(t, "")
 	path := filepath.Join(svc.configRoot(), "sources", "email.yaml")
-	if err := os.WriteFile(path, []byte("kind: email\ncredential: factory-ai-email-imap\nhost: imap.example.com\nusername: leads@example.com\n"), 0o644); err != nil {
+
+	// Live account but no rules: dormant, never a health-check call.
+	healthCalled := false
+	svc.SetEmailHealth(func() error { healthCalled = true; return nil })
+	if err := os.WriteFile(path, []byte("kind: email\ncredential: factory-ai-email-imap\nhost: imap.example.com\nusername: leads@corp.example.net\n"), 0o644); err != nil {
 		t.Fatalf("write email.yaml: %v", err)
 	}
 	it := svc.Probe(P1)
-	if it.Status != StatusFail || !strings.Contains(it.Detail, "no selection rules") {
-		t.Fatalf("want P1 fail on missing selection rules, got %s (%s)", it.Status, it.Detail)
+	if it.Status != StatusPass || !strings.Contains(it.Detail, "dormant") {
+		t.Fatalf("want P1 dormant pass on missing rules, got %s (%s)", it.Status, it.Detail)
+	}
+	if healthCalled {
+		t.Error("dormant source must skip the sidecar health check")
+	}
+
+	// Rules present but placeholder account: dormant as well.
+	if err := os.WriteFile(path, []byte("kind: email\ncredential: factory-ai-email-imap\nhost: imap.example.com\nusername: leads@example.com\nrules:\n  - field: subject\n    matches: quotation\n"), 0o644); err != nil {
+		t.Fatalf("write email.yaml: %v", err)
+	}
+	it = svc.Probe(P1)
+	if it.Status != StatusPass || !strings.Contains(it.Detail, "dormant") {
+		t.Fatalf("want P1 dormant pass on placeholder account, got %s (%s)", it.Status, it.Detail)
+	}
+
+	// Live account + rules without a wired health check: fail closed.
+	if err := os.WriteFile(path, []byte("kind: email\ncredential: factory-ai-email-imap\nhost: imap.example.com\nusername: leads@corp.example.net\nrules:\n  - field: subject\n    matches: quotation\n"), 0o644); err != nil {
+		t.Fatalf("write email.yaml: %v", err)
+	}
+	svc.SetEmailHealth(nil)
+	it = svc.Probe(P1)
+	if it.Status != StatusFail || !strings.Contains(it.Detail, "email source degraded") {
+		t.Fatalf("want P1 fail on live source without health check, got %s (%s)", it.Status, it.Detail)
 	}
 }
 

@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -328,35 +327,55 @@ func (s *Service) probeP1() (string, string) {
 	if emailSrc == nil {
 		return StatusPass, detail + "; no email source configured"
 	}
-	if err := s.checkEmailSource(*emailSrc); err != nil {
-		return StatusFail, fmt.Sprintf("email source degraded: %v", err)
+	dormant, derr := s.emailSourceState(*emailSrc)
+	if derr != nil {
+		return StatusFail, fmt.Sprintf("email source degraded: %v", derr)
+	}
+	if dormant {
+		return StatusPass, detail + "; email source dormant: no selection rules or placeholder account, polling disabled"
 	}
 	return StatusPass, detail + "; email leg ok"
 }
 
-// checkEmailSource is the P1 email leg (M2 task 8): an email source must
-// carry a keychain credential ref, the IMAP account fields, and at least
-// one selection rule (no rules = no polling, fail-closed), and the
-// channel-bridge sidecar must answer its health + credential probe. Only
-// this leg degrades when the sidecar is down — every other P1 check has
-// already passed by the time it runs.
-func (s *Service) checkEmailSource(src config.SourceConfig) error {
+// placeholderAddress reports whether an email address/host is a seed or doc
+// placeholder rather than a configured account (issue #2/#3).
+func placeholderAddress(v string) bool {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if v == "" {
+		return true
+	}
+	for _, suffix := range []string{"example.com", "example.local", "example.org"} {
+		if strings.HasSuffix(v, "@"+suffix) || v == suffix || strings.HasSuffix(v, "."+suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// emailSourceState classifies the P1 email leg: dormant (no selection rules
+// or a placeholder seed account — polling disabled by design, a pass, same
+// semantics as the P5 platform leg), or an error when a filled-in source is
+// degraded (issue #2). The sidecar health probe only runs for a live source.
+func (s *Service) emailSourceState(src config.SourceConfig) (bool, error) {
 	if strings.TrimSpace(src.Credential) == "" {
-		return errors.New("credential reference missing")
+		return false, errors.New("credential reference missing")
 	}
 	if err := looksLikeKeychainRef(src.Credential); err != nil {
-		return fmt.Errorf("credential reference invalid: %v", err)
+		return false, fmt.Errorf("credential reference invalid: %v", err)
 	}
 	if strings.TrimSpace(src.Host) == "" || strings.TrimSpace(src.Username) == "" {
-		return errors.New("imap host/username missing")
+		return false, errors.New("imap host/username missing")
 	}
-	if len(src.Rules) == 0 {
-		return errors.New("no selection rules declared, polling stays disabled (fail-closed)")
+	if len(src.Rules) == 0 || placeholderAddress(src.Username) {
+		return true, nil
 	}
 	if s.emailHealth == nil {
-		return errors.New("sidecar health check not wired")
+		return false, errors.New("sidecar health check not wired")
 	}
-	return s.emailHealth()
+	if err := s.emailHealth(); err != nil {
+		return false, err
+	}
+	return false, nil
 }
 
 // credentialRefsInYAML leniently decodes one yaml document and collects
@@ -673,9 +692,13 @@ func LoadOutboundConfig(path string) (OutboundConfig, error) {
 }
 
 // probeP4 checks the outbound channel: outbound.yaml present and valid,
-// then a dry-run render of a delivery draft into the tree. The render
-// writes drafts/<draft-<unixnano>>.md under the leads root and performs
-// no network send — no send code path exists in this package.
+// then a dry-run render of a delivery draft into the tree. Draft-only mode
+// (transmit disabled, placeholder smtp settings, or no credential) is
+// reported explicitly as "draft-only" in the detail — it is a pass with a
+// configuration hint, never a green "outbound ready" (issue #3). The dry
+// run overwrites a single drafts/readiness-dry-run.md file so repeated
+// probes do not accumulate files, and performs no network send — no send
+// code path exists in this package.
 func (s *Service) probeP4() (string, string) {
 	root := s.configRoot()
 	if root == "" {
@@ -694,18 +717,24 @@ func (s *Service) probeP4() (string, string) {
 	if err != nil {
 		return StatusFail, fmt.Sprintf("dry-run draft render failed: %v", err)
 	}
-	return StatusPass, fmt.Sprintf("outbound config ok (smtp %s:%d from %s); dry-run draft written to %s; nothing sent", ob.SMTPHost, ob.SMTPPort, ob.From, draftPath)
+	draftOnly := ob.Credential == "" ||
+		placeholderAddress(ob.SMTPHost) || placeholderAddress(ob.From)
+	if draftOnly {
+		return StatusPass, fmt.Sprintf("draft-only: transmit not configured (smtp %s:%d from %s); dry-run draft at %s; configure SMTP + credential to send", ob.SMTPHost, ob.SMTPPort, ob.From, draftPath)
+	}
+	return StatusPass, fmt.Sprintf("outbound config ok (smtp %s:%d from %s); dry-run draft at %s; nothing sent", ob.SMTPHost, ob.SMTPPort, ob.From, draftPath)
 }
 
-// writeOutboundDraft renders the dry-run delivery draft and writes it
-// under <leadsRoot>/drafts/draft-<unixnano>.md.
+// writeOutboundDraft renders the dry-run delivery draft to
+// <leadsRoot>/drafts/readiness-dry-run.md, overwriting the previous probe's
+// render (issue #3: a timestamped file per probe accumulated ~2,880 files
+// a day on an idle daemon).
 func writeOutboundDraft(leadsRoot string, ob OutboundConfig) (string, error) {
 	dir := filepath.Join(leadsRoot, draftsDirName)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("create drafts dir %s: %w", dir, err)
 	}
 	now := time.Now().UTC()
-	name := "draft-" + strconv.FormatInt(now.UnixNano(), 10) + ".md"
 	content := fmt.Sprintf(`# Delivery draft (dry-run)
 
 Generated: %s
@@ -719,7 +748,7 @@ This draft is a readiness dry-run render. Nothing was sent: the outbound
 send path requires human approval with a hash-bound payload before any
 delivery happens (spec §12), and this probe implements render only.
 `, now.Format(time.RFC3339), ob.From, ob.SMTPHost, ob.SMTPPort, ob.Credential)
-	path := filepath.Join(dir, name)
+	path := filepath.Join(dir, "readiness-dry-run.md")
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		return "", fmt.Errorf("write draft %s: %w", path, err)
 	}

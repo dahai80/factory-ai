@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fusion-factory-ai"
-version = "0.1.0"
+version = "0.1.3"
 description = "Factory-ai — local delivery-pipeline control plane daemon (intake, dispatch, outbound, reports); pairs with dahai80/fusion-console"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -34,6 +34,10 @@ Repository = "https://github.com/dahai80/factory-ai"
 [tool.hatch.build.targets.wheel]
 packages = ["py/factory_ai_sidecar"]
 artifacts = ["py/factory_ai_sidecar/bin/factory-ai"]
+# The staging paths are git-ignored (build artifacts); without this flag
+# hatchling's VCS filter drops launcher.py/__init__.py/sidecar/*.py from the
+# wheel and the console script fails with ModuleNotFoundError (issue #1).
+ignore-vcs = true
 
 [tool.hatch.build.targets.sdist]
 # Source distribution carries no binary; PyPI source builds are not a
