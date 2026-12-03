@@ -111,7 +111,11 @@ and `ai-XXXX` project directories live. `factory-ai` reads it at startup and
 <config-root>/
   req-policy.md     # requirements policy prose; must exist and be non-empty
   team.yaml         # workers: name/cli/provider_policy/model_family/work_dir;
-                    # provider_policy is local-only | cloud-allowed-with-approval
+                    # provider_policy is local-only | cloud-allowed-with-approval;
+                    # optional tuning passed to the agent-studio member:
+                    # label/description/model_tier (cheap|strong)/budget_tokens/
+                    # max_concurrency/permission_mode/tool_allowlist/context/
+                    # run_timeout_minutes (edit live via team.get/team.update)
   pipeline.yaml     # gates (type: human | review | human+review) + stages
                     # (id/role/gates/inputs/outputs/reviews); a stage role must
                     # name a declared worker; referenced gates must be declared

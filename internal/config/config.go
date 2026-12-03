@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -125,6 +126,95 @@ type Worker struct {
 	ProviderPolicy string `yaml:"provider_policy"`
 	ModelFamily    string `yaml:"model_family"`
 	WorkDir        string `yaml:"work_dir"`
+
+	// Optional per-role tuning (all zero values keep the previous fixed
+	// behaviour). They are passed through to the agent-studio team
+	// definition (teams.register member fields) except RunTimeoutMinutes,
+	// which bounds the factory-ai side run deadline.
+	//
+	// Label is the operator-facing display name (any text); Name stays the
+	// stable identifier that pipeline.yaml stage roles reference.
+	Label string `yaml:"label,omitempty"`
+	// Description is the member role text the studio injects into briefs.
+	Description string `yaml:"description,omitempty"`
+	// ModelTier is the studio kernel tier hint: "" (policy decides),
+	// "cheap" or "strong".
+	ModelTier string `yaml:"model_tier,omitempty"`
+	// BudgetTokens is the per-run member token budget; 0 = default.
+	BudgetTokens int `yaml:"budget_tokens,omitempty"`
+	// MaxConcurrency is the member's parallel run limit; 0 = 1.
+	MaxConcurrency int `yaml:"max_concurrency,omitempty"`
+	// PermissionMode is the member tool permission mode; "" = default.
+	PermissionMode string `yaml:"permission_mode,omitempty"`
+	// ToolAllowlist narrows the member's tools; empty = studio default.
+	ToolAllowlist []string `yaml:"tool_allowlist,omitempty"`
+	// Context is the resident per-member brief the studio prepends.
+	Context string `yaml:"context,omitempty"`
+	// RunTimeoutMinutes bounds one member run; 0 = the 30 minute default.
+	RunTimeoutMinutes int `yaml:"run_timeout_minutes,omitempty"`
+}
+
+// Worker tuning bounds, fail-closed at Validate.
+const (
+	MaxWorkerBudgetTokens   = 5_000_000
+	MaxWorkerConcurrency    = 8
+	MaxWorkerRunTimeoutMins = 240
+	MaxWorkerContextBytes   = 8 * 1024
+	MaxWorkerToolAllowlist  = 64
+)
+
+var (
+	validModelTiers      = map[string]bool{"": true, "cheap": true, "strong": true}
+	validPermissionModes = map[string]bool{"": true, "default": true, "acceptEdits": true, "plan": true, "bypassPermissions": true}
+	workerNamePattern    = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+)
+
+// ValidateNewWorkerName enforces the identifier shape for roles created
+// through team.update. Existing deployed names are not re-checked (Validate
+// stays backward compatible with hand-written team.yaml files).
+func ValidateNewWorkerName(name string) error {
+	if !workerNamePattern.MatchString(name) {
+		return fmt.Errorf("worker name %q must match %s", name, workerNamePattern.String())
+	}
+	return nil
+}
+
+// ValidateWorker checks one worker's identity and optional tuning fields.
+// Exported so the team.update RPC rejects a bad edit before any file write.
+func ValidateWorker(w Worker) error {
+	if w.Name == "" {
+		return errors.New("team worker has empty name")
+	}
+	if !validProviderPolicies[w.ProviderPolicy] {
+		return fmt.Errorf("worker %q has invalid provider_policy %q (want local-only or cloud-allowed-with-approval)", w.Name, w.ProviderPolicy)
+	}
+	if !validModelTiers[w.ModelTier] {
+		return fmt.Errorf("worker %q has invalid model_tier %q (want empty, cheap or strong)", w.Name, w.ModelTier)
+	}
+	if !validPermissionModes[w.PermissionMode] {
+		return fmt.Errorf("worker %q has invalid permission_mode %q", w.Name, w.PermissionMode)
+	}
+	if w.BudgetTokens < 0 || w.BudgetTokens > MaxWorkerBudgetTokens {
+		return fmt.Errorf("worker %q budget_tokens %d out of range 0..%d", w.Name, w.BudgetTokens, MaxWorkerBudgetTokens)
+	}
+	if w.MaxConcurrency < 0 || w.MaxConcurrency > MaxWorkerConcurrency {
+		return fmt.Errorf("worker %q max_concurrency %d out of range 0..%d", w.Name, w.MaxConcurrency, MaxWorkerConcurrency)
+	}
+	if w.RunTimeoutMinutes < 0 || w.RunTimeoutMinutes > MaxWorkerRunTimeoutMins {
+		return fmt.Errorf("worker %q run_timeout_minutes %d out of range 0..%d", w.Name, w.RunTimeoutMinutes, MaxWorkerRunTimeoutMins)
+	}
+	if len(w.Context) > MaxWorkerContextBytes {
+		return fmt.Errorf("worker %q context is %d bytes (max %d)", w.Name, len(w.Context), MaxWorkerContextBytes)
+	}
+	if len(w.ToolAllowlist) > MaxWorkerToolAllowlist {
+		return fmt.Errorf("worker %q tool_allowlist has %d entries (max %d)", w.Name, len(w.ToolAllowlist), MaxWorkerToolAllowlist)
+	}
+	for _, t := range w.ToolAllowlist {
+		if strings.TrimSpace(t) == "" {
+			return fmt.Errorf("worker %q tool_allowlist has an empty entry", w.Name)
+		}
+	}
+	return nil
 }
 
 // SourceConfig is one sources/*.yaml file. Kind is the M0 field; the email
@@ -357,16 +447,13 @@ func (c *Config) Validate() error {
 
 	workers := map[string]bool{}
 	for _, w := range c.Team.Workers {
-		if w.Name == "" {
-			return errors.New("team worker has empty name")
+		if err := ValidateWorker(w); err != nil {
+			return err
 		}
 		if workers[w.Name] {
 			return fmt.Errorf("team worker %q declared twice", w.Name)
 		}
 		workers[w.Name] = true
-		if !validProviderPolicies[w.ProviderPolicy] {
-			return fmt.Errorf("worker %q has invalid provider_policy %q (want local-only or cloud-allowed-with-approval)", w.Name, w.ProviderPolicy)
-		}
 	}
 
 	gates := map[string]bool{}

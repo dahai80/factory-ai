@@ -186,6 +186,9 @@ func New(
 		"source.rules.apply":     s.sourceRulesApply,
 		"outbound.config.get":    s.outboundConfigGet,
 		"outbound.config.update": s.outboundConfigUpdate,
+		"team.get":               s.teamGet,
+		"team.update":            s.teamUpdate,
+		"team.sync":              s.teamSync,
 	}
 	log.Printf("rpc: service ready methods=%d projects_root=%s template_root=%s", len(s.methods), projectsRoot, templateRoot)
 	return s

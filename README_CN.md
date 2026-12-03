@@ -105,7 +105,11 @@ socket 文件。
 <config-root>/
   req-policy.md     # 需求策略正文；必须存在且非空
   team.yaml         # workers：name/cli/provider_policy/model_family/work_dir；
-                    # provider_policy 取值 local-only | cloud-allowed-with-approval
+                    # provider_policy 取值 local-only | cloud-allowed-with-approval；
+                    # 可选调优项（透传给 agent-studio 成员）：label/description/
+                    # model_tier (cheap|strong)/budget_tokens/max_concurrency/
+                    # permission_mode/tool_allowlist/context/run_timeout_minutes
+                    # （可经 team.get/team.update 在线修改）
   pipeline.yaml     # gates（type: human | review | human+review）+ stages
                     # （id/role/gates/inputs/outputs/reviews）；stage 的 role 必须是
                     # 已声明 worker；引用的 gate 必须已声明
