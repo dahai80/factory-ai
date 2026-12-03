@@ -29,6 +29,7 @@ type teamWorkerPayload struct {
 	ModelFamily       string   `json:"model_family"`
 	WorkDir           string   `json:"work_dir"`
 	ModelTier         string   `json:"model_tier"`
+	Model             string   `json:"model"`
 	BudgetTokens      int      `json:"budget_tokens"`
 	MaxConcurrency    int      `json:"max_concurrency"`
 	PermissionMode    string   `json:"permission_mode"`
@@ -45,7 +46,7 @@ func workerPayloadFrom(w config.Worker) teamWorkerPayload {
 	return teamWorkerPayload{
 		Name: w.Name, Label: w.Label, Description: w.Description, CLI: w.CLI,
 		ProviderPolicy: w.ProviderPolicy, ModelFamily: w.ModelFamily, WorkDir: w.WorkDir,
-		ModelTier: w.ModelTier, BudgetTokens: w.BudgetTokens, MaxConcurrency: w.MaxConcurrency,
+		ModelTier: w.ModelTier, Model: w.Model, BudgetTokens: w.BudgetTokens, MaxConcurrency: w.MaxConcurrency,
 		PermissionMode: w.PermissionMode, ToolAllowlist: tools, Context: w.Context,
 		RunTimeoutMinutes: w.RunTimeoutMinutes,
 	}
@@ -62,7 +63,7 @@ func (p teamWorkerPayload) worker() config.Worker {
 		Name: strings.TrimSpace(p.Name), Label: strings.TrimSpace(p.Label),
 		Description: strings.TrimSpace(p.Description), CLI: strings.TrimSpace(p.CLI),
 		ProviderPolicy: strings.TrimSpace(p.ProviderPolicy), ModelFamily: strings.TrimSpace(p.ModelFamily),
-		WorkDir: strings.TrimSpace(p.WorkDir), ModelTier: strings.TrimSpace(p.ModelTier),
+		WorkDir: strings.TrimSpace(p.WorkDir), ModelTier: strings.TrimSpace(p.ModelTier), Model: strings.TrimSpace(p.Model),
 		BudgetTokens: p.BudgetTokens, MaxConcurrency: p.MaxConcurrency,
 		PermissionMode: strings.TrimSpace(p.PermissionMode), ToolAllowlist: tools,
 		Context: strings.TrimSpace(p.Context), RunTimeoutMinutes: p.RunTimeoutMinutes,

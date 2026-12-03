@@ -626,6 +626,9 @@ func memberDefinition(w config.Worker) map[string]any {
 	if w.ModelTier != "" {
 		m["model_tier"] = w.ModelTier
 	}
+	if w.Model != "" {
+		m["model"] = w.Model
+	}
 	if w.PermissionMode != "" {
 		m["permission_mode"] = w.PermissionMode
 	}

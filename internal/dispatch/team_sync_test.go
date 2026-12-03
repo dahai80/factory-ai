@@ -17,19 +17,19 @@ func TestMemberDefinitionPassesTuningThrough(t *testing.T) {
 	if plain["role"] != "req" || plain["privacy"] != "local-only" || plain["budget_tokens"] != briefTokenBudget || plain["max_concurrency"] != 1 {
 		t.Fatalf("plain member = %#v", plain)
 	}
-	for _, k := range []string{"model_tier", "permission_mode", "tool_allowlist", "context"} {
+	for _, k := range []string{"model_tier", "model", "permission_mode", "tool_allowlist", "context"} {
 		if _, ok := plain[k]; ok {
 			t.Errorf("plain member must not carry %s", k)
 		}
 	}
 	tuned := memberDefinition(config.Worker{
 		Name: "rnd", ProviderPolicy: "cloud-allowed-with-approval", Description: "builds it",
-		ModelTier: "strong", BudgetTokens: 120000, MaxConcurrency: 3, PermissionMode: "acceptEdits",
+		ModelTier: "strong", Model: "gpt-6.2-sol", BudgetTokens: 120000, MaxConcurrency: 3, PermissionMode: "acceptEdits",
 		ToolAllowlist: []string{"file_read"}, Context: "use go", RunTimeoutMinutes: 90,
 	})
 	if tuned["role"] != "builds it" || tuned["privacy"] != "" || tuned["budget_tokens"] != 120000 ||
 		tuned["max_concurrency"] != 3 || tuned["model_tier"] != "strong" || tuned["permission_mode"] != "acceptEdits" ||
-		tuned["context"] != "use go" {
+		tuned["context"] != "use go" || tuned["model"] != "gpt-6.2-sol" {
 		t.Fatalf("tuned member = %#v", tuned)
 	}
 	if got := workerRunDeadline(config.Worker{RunTimeoutMinutes: 90}); got != 90*time.Minute {

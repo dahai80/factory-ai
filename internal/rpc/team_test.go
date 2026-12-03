@@ -85,7 +85,7 @@ func TestTeamUpdateAddsRoleAndReassignsStage(t *testing.T) {
 	cur := f.svc.teamPayload().Workers
 	design := teamWorkerPayload{
 		Name: "design", Label: "界面设计", Description: "UI design and copy",
-		ProviderPolicy: "local-only", ModelTier: "strong", BudgetTokens: 80000,
+		ProviderPolicy: "local-only", ModelTier: "strong", Model: " gpt-6.2-sol ", BudgetTokens: 80000,
 		MaxConcurrency: 2, PermissionMode: "acceptEdits", ToolAllowlist: []string{"file_read", " file_write "},
 		Context: "Follow the brand guide.", RunTimeoutMinutes: 45,
 	}
@@ -107,7 +107,7 @@ func TestTeamUpdateAddsRoleAndReassignsStage(t *testing.T) {
 		t.Fatalf("reload: %v", err)
 	}
 	w := loaded.Team.Workers[2]
-	if w.Label != "界面设计" || w.ModelTier != "strong" || w.BudgetTokens != 80000 || w.RunTimeoutMinutes != 45 {
+	if w.Label != "界面设计" || w.ModelTier != "strong" || w.Model != "gpt-6.2-sol" || w.BudgetTokens != 80000 || w.RunTimeoutMinutes != 45 {
 		t.Fatalf("persisted worker = %#v", w)
 	}
 	pipe, _ := os.ReadFile(filepath.Join(dir, "pipeline.yaml"))
@@ -128,6 +128,7 @@ func TestTeamUpdateRejectsInvalidEdits(t *testing.T) {
 	cases := map[string][]byte{
 		"remove assigned role": teamUpdateParams(t, cur[:1], nil),
 		"bad tier":             teamUpdateParams(t, append(cur, teamWorkerPayload{Name: "x1", ProviderPolicy: "local-only", ModelTier: "huge"}), nil),
+		"bad model":            teamUpdateParams(t, append(cur, teamWorkerPayload{Name: "x3", ProviderPolicy: "local-only", Model: "gpt 6"}), nil),
 		"bad new name":         teamUpdateParams(t, append(cur, teamWorkerPayload{Name: "Bad Name", ProviderPolicy: "local-only"}), nil),
 		"duplicate":            teamUpdateParams(t, append(cur, cur[0]), nil),
 		"unknown stage":        teamUpdateParams(t, cur, map[string]string{"S9": "req"}),
