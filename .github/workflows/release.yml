@@ -36,10 +36,18 @@ jobs:
           cache: true
 
       - name: Build daemon tarball
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           go build -ldflags "-X main.daemonVersion=${VERSION}" \
             -o "factory-ai" ./cmd/factory-ai
+          # Each tarball must carry a binary for its own platform (v0.1.0 and
+          # v0.1.1 shipped linux/amd64 in every tarball).
+          go version -m factory-ai | grep -q "GOOS=${GOOS}$"
+          go version -m factory-ai | grep -q "GOARCH=${GOARCH}$"
           TAR="factory-ai-${GITHUB_REF_NAME}-${{ matrix.goos }}-${{ matrix.goarch }}"
           mkdir "${TAR}"
           mv factory-ai "${TAR}/"

@@ -30,7 +30,16 @@ EOF
 echo "building daemon binary (GOOS=$GOOS GOARCH=$GOARCH)"
 BIN="factory-ai"
 [ "$GOOS" = "windows" ] && BIN="factory-ai.exe"
-(cd "$REPO_ROOT" && GOOS="$GOOS" GOARCH="$GOARCH" go build -o "$STAGE/bin/$BIN" ./cmd/factory-ai)
+# Stamp the wheel version into the binary: `factory-ai --version` is what
+# installers (fusion-console setup) compare against their minimum.
+VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$REPO_ROOT/packaging/pyproject.toml" | head -1)"
+(cd "$REPO_ROOT" && CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -ldflags "-X main.daemonVersion=${VERSION}" -o "$STAGE/bin/$BIN" ./cmd/factory-ai)
+# Fail the build when the binary is not for the requested platform.
+BUILT="$(go version -m "$STAGE/bin/$BIN" | awk '$2 ~ /^GOOS=|^GOARCH=/ {print $2}' | sort | tr '\n' ' ')"
+case "$BUILT" in
+    "GOARCH=$GOARCH GOOS=$GOOS ") ;;
+    *) echo "error: built binary is '$BUILT', want GOOS=$GOOS GOARCH=$GOARCH" >&2; exit 1 ;;
+esac
 
 cp "$REPO_ROOT/README.md" "$REPO_ROOT/packaging/README.md"
 
