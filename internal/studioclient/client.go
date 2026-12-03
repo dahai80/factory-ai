@@ -324,6 +324,28 @@ func (c *Client) RegisterTeam(ctx context.Context, definition map[string]any) er
 	return nil
 }
 
+// DisbandTeam removes the team from the agent-studio daemon registry via
+// teams.disband (inboxes are kept). Used only to replace a stale
+// definition before re-registering; a status error returns as an error.
+func (c *Client) DisbandTeam(ctx context.Context, team string) error {
+	if err := c.EnsureAuth(ctx); err != nil {
+		return fmt.Errorf("agent-studio auth bootstrap: %w", err)
+	}
+	params := map[string]any{"team": team, "cleanup_inboxes": false}
+	var env struct {
+		Status  string `json:"status"`
+		Message string `json:"message"`
+	}
+	if err := c.CallWithAuth(ctx, "teams.disband", params, &env); err != nil {
+		return err
+	}
+	if env.Status != "" && env.Status != "ok" {
+		return fmt.Errorf("teams.disband status %q: %s", env.Status, env.Message)
+	}
+	log.Printf("studioclient: disband ok team=%s", team)
+	return nil
+}
+
 // ErrTaskDuplicate reports that teams.add_task found the task id already on
 // the team board. Re-dispatch after a previous run re-creates the board task
 // with the same id, so this outcome is tolerated by callers (plan ruling 10:
