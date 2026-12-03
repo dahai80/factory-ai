@@ -5,9 +5,9 @@
 # resource set the fusion-channel formula generates).
 class FactoryAi < Formula
   include Language::Python::Virtualenv
+
   desc "Local delivery-pipeline control plane daemon (pairs with dahai80/fusion-console)"
   homepage "https://github.com/dahai80/factory-ai"
-  version "0.1.0"
   license "Apache-2.0"
 
   # Prebuilt Go daemon per architecture; the sidecar runs in the venv below.
@@ -19,6 +19,8 @@ class FactoryAi < Formula
     sha256 "e7ec21664001b926bd83bf0402f905d0c3d85e1811caff7dcf5c685a7436696e"
   end
 
+  # pyyaml builds from sdist against libyaml.
+  depends_on "libyaml"
   depends_on "python@3.12"
   # pydantic-core and cryptography ship sdists that build with rust.
   depends_on "rust"
