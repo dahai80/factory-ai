@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fusion-factory-ai"
-version = "0.1.0"
+version = "0.1.1"
 description = "Factory-ai — local delivery-pipeline control plane daemon (intake, dispatch, outbound, reports); pairs with dahai80/fusion-console"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -33,6 +33,7 @@ Repository = "https://github.com/dahai80/factory-ai"
 
 [tool.hatch.build.targets.wheel]
 packages = ["py/factory_ai_sidecar"]
+ignore-vcs = true
 artifacts = ["py/factory_ai_sidecar/bin/factory-ai"]
 
 [tool.hatch.build.targets.sdist]

@@ -724,18 +724,18 @@ func TestEmailReadinessDegradedWhenSidecarDown(t *testing.T) {
 	}
 }
 
-// TestP1EmailLegFailsWithoutRules pins the fail-closed rule gate: an email
-// source without selection rules means polling never runs and the email leg
-// degrades with an explicit detail.
-func TestP1EmailLegFailsWithoutRules(t *testing.T) {
+// TestP1EmailLegDormantWithoutRules pins the dormant reading: an email
+// source without selection rules never polls, so P1 stays pass and names
+// the dormant email leg instead of failing a fresh install.
+func TestP1EmailLegDormantWithoutRules(t *testing.T) {
 	svc, _, _ := newTestService(t, "")
 	path := filepath.Join(svc.configRoot(), "sources", "email.yaml")
 	if err := os.WriteFile(path, []byte("kind: email\ncredential: factory-ai-email-imap\nhost: imap.example.com\nusername: leads@example.com\n"), 0o644); err != nil {
 		t.Fatalf("write email.yaml: %v", err)
 	}
 	it := svc.Probe(P1)
-	if it.Status != StatusFail || !strings.Contains(it.Detail, "no selection rules") {
-		t.Fatalf("want P1 fail on missing selection rules, got %s (%s)", it.Status, it.Detail)
+	if it.Status != StatusPass || !strings.Contains(it.Detail, "email source dormant") {
+		t.Fatalf("want P1 pass with dormant email leg, got %s (%s)", it.Status, it.Detail)
 	}
 }
 

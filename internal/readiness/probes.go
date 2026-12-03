@@ -328,6 +328,13 @@ func (s *Service) probeP1() (string, string) {
 	if emailSrc == nil {
 		return StatusPass, detail + "; no email source configured"
 	}
+	// An email source without selection rules never polls (fail-closed at
+	// the poller), so it is dormant rather than broken: the seeded template
+	// ships exactly that, and a fresh install must not read as failed just
+	// because the operator has not opted into the email leg yet.
+	if len(emailSrc.Rules) == 0 {
+		return StatusPass, detail + "; email source dormant: no selection rules declared, polling disabled"
+	}
 	if err := s.checkEmailSource(*emailSrc); err != nil {
 		return StatusFail, fmt.Sprintf("email source degraded: %v", err)
 	}
