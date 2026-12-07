@@ -630,7 +630,7 @@ func memberDefinition(w config.Worker) map[string]any {
 		m["model"] = w.Model
 	}
 	if w.PermissionMode != "" {
-		m["permission_mode"] = w.PermissionMode
+		m["permission_mode"] = studioPermissionMode(w.PermissionMode)
 	}
 	if len(w.ToolAllowlist) > 0 {
 		m["tool_allowlist"] = append([]string(nil), w.ToolAllowlist...)
@@ -639,6 +639,23 @@ func memberDefinition(w config.Worker) map[string]any {
 		m["context"] = w.Context
 	}
 	return m
+}
+
+// studioPermissionModes maps the Claude-CLI permission names team.yaml
+// accepts to the names agent-studio's teams.register accepts
+// (bypass/approved/default/plan); sending the Claude names unmapped fails
+// registration with "unknown permission mode" and breaks every run.
+var studioPermissionModes = map[string]string{
+	"acceptEdits":       "approved",
+	"bypassPermissions": "bypass",
+}
+
+// studioPermissionMode is the agent-studio name for permission mode mode.
+func studioPermissionMode(mode string) string {
+	if m, ok := studioPermissionModes[mode]; ok {
+		return m
+	}
+	return mode
 }
 
 // workerBriefBudget is the member budget and the per-run brief ceiling: the
