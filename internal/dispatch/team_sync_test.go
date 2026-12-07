@@ -28,7 +28,7 @@ func TestMemberDefinitionPassesTuningThrough(t *testing.T) {
 		ToolAllowlist: []string{"file_read"}, Context: "use go", RunTimeoutMinutes: 90,
 	})
 	if tuned["role"] != "builds it" || tuned["privacy"] != "" || tuned["budget_tokens"] != 120000 ||
-		tuned["max_concurrency"] != 3 || tuned["model_tier"] != "strong" || tuned["permission_mode"] != "acceptEdits" ||
+		tuned["max_concurrency"] != 3 || tuned["model_tier"] != "strong" || tuned["permission_mode"] != "approved" ||
 		tuned["context"] != "use go" || tuned["model"] != "gpt-6.2-sol" {
 		t.Fatalf("tuned member = %#v", tuned)
 	}
@@ -37,6 +37,23 @@ func TestMemberDefinitionPassesTuningThrough(t *testing.T) {
 	}
 	if got := workerRunDeadline(config.Worker{}); got != runDeadline {
 		t.Errorf("default run deadline = %s", got)
+	}
+}
+
+// TestMemberDefinitionMapsPermissionModesToStudioNames pins the
+// team.yaml -> agent-studio permission vocabulary: the Claude-CLI names are
+// translated, the shared names pass through unchanged.
+func TestMemberDefinitionMapsPermissionModesToStudioNames(t *testing.T) {
+	for in, want := range map[string]string{
+		"acceptEdits":       "approved",
+		"bypassPermissions": "bypass",
+		"default":           "default",
+		"plan":              "plan",
+	} {
+		got := memberDefinition(config.Worker{Name: "rnd", PermissionMode: in})["permission_mode"]
+		if got != want {
+			t.Errorf("permission_mode %q -> %v, want %q", in, got, want)
+		}
 	}
 }
 
