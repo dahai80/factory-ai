@@ -632,14 +632,27 @@ func memberDefinition(w config.Worker) map[string]any {
 	if w.PermissionMode != "" {
 		m["permission_mode"] = studioPermissionMode(w.PermissionMode)
 	}
-	if len(w.ToolAllowlist) > 0 {
-		m["tool_allowlist"] = append([]string(nil), w.ToolAllowlist...)
+	// agent-studio builds a member's tools from its allowlist alone: an
+	// empty list registers a member with ZERO tools (subagent tools=0,
+	// disable_tools=True), which cannot open the input artifacts the brief
+	// points at — every stage then answered "cannot read the file" or a bare
+	// "nothing to add" and that prose became the artifact. Empty therefore
+	// means the brief's own surface: read-only file access.
+	tools := w.ToolAllowlist
+	if len(tools) == 0 {
+		tools = defaultMemberTools
 	}
+	m["tool_allowlist"] = append([]string(nil), tools...)
 	if strings.TrimSpace(w.Context) != "" {
 		m["context"] = w.Context
 	}
 	return m
 }
+
+// defaultMemberTools is the tool surface of a worker that declares no
+// tool_allowlist: the read-only file tools matching the brief's
+// tool_guidance ("read-only analysis; no egress; no shell").
+var defaultMemberTools = []string{"file_read", "file_list", "file_glob", "file_grep"}
 
 // studioPermissionModes maps the Claude-CLI permission names team.yaml
 // accepts to the names agent-studio's teams.register accepts
@@ -1278,13 +1291,17 @@ func buildBrief(projectID string, stage config.Stage, worker config.Worker, lead
 // worker's own workspace (<workDir>/<code>/docs/<input>.md) and returns the
 // input name -> absolute destination path map plus the names of declared
 // inputs missing on disk. Deterministic file copy — no model involvement.
-// Skipped entirely (nil, nil) when the worker declares no work_dir or the
-// artifacts root is unset; the workspace docs dir is created only when at
+// Skipped entirely (nil, nil) when the artifacts root is unset; a worker
+// with no work_dir gets the project-tree paths instead (projectInputPaths).
+// The workspace docs dir is created only when at
 // least one source is readable, so a no-inputs dispatch never touches the
 // worker workspace.
 func (s *Service) materializeInputs(code string, stage config.Stage, worker config.Worker) (map[string]string, []string) {
-	if worker.WorkDir == "" || s.artifactsRoot == "" || len(stage.Inputs) == 0 {
+	if s.artifactsRoot == "" || len(stage.Inputs) == 0 {
 		return nil, nil
+	}
+	if worker.WorkDir == "" {
+		return s.projectInputPaths(code, stage)
 	}
 	sources := make(map[string][]byte, len(stage.Inputs))
 	var missing []string
@@ -1333,6 +1350,32 @@ func (s *Service) materializeInputs(code string, stage config.Stage, worker conf
 	}
 	log.Printf("dispatch: stage %s: materialized %d input(s) into worker %s workspace (missing: %s)",
 		stage.ID, len(paths), worker.Name, strings.Join(missing, ", "))
+	return paths, missing
+}
+
+// projectInputPaths references the declared inputs where they live in the
+// project tree (<artifactsRoot>/<code>/docs/<input>.md) for a worker with no
+// workspace to copy them into. The brief used to fall back to the relative
+// "docs/<input>.md", which the member's file tools resolve against the
+// studio workspace root — a path that never exists — so the member could
+// not read its input even with tools. Missing inputs are named as such.
+func (s *Service) projectInputPaths(code string, stage config.Stage) (map[string]string, []string) {
+	paths := make(map[string]string, len(stage.Inputs))
+	var missing []string
+	for _, in := range stage.Inputs {
+		safe, err := tree.SafeName(in)
+		if err != nil {
+			log.Printf("dispatch: stage %s: input name %q rejected (%v), treated as missing", stage.ID, in, err)
+			missing = append(missing, in)
+			continue
+		}
+		p := filepath.Join(s.artifactsRoot, code, "docs", safe+".md")
+		if st, err := os.Stat(p); err != nil || st.IsDir() {
+			missing = append(missing, in)
+			continue
+		}
+		paths[in] = p
+	}
 	return paths, missing
 }
 

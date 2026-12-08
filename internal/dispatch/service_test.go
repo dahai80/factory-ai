@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -434,11 +435,30 @@ func TestMaterializeInputsRejectsUnsafeNames(t *testing.T) {
 // artifacts root means no materialization, no workspace touch (nil, nil) —
 // declared inputs fall back to the relative docs/ reference in the brief.
 func TestMaterializeInputsSkippedWithoutWorkDirOrRoot(t *testing.T) {
-	stage := config.Stage{ID: "S1", Inputs: []string{"requirements-brief"}}
+	stage := config.Stage{ID: "S1", Inputs: []string{"requirements-brief", "award-plan"}}
 	worker := config.Worker{Name: "prd"}
-	s := &Service{artifactsRoot: t.TempDir()}
-	if paths, missing := s.materializeInputs("ai-1", stage, worker); paths != nil || missing != nil {
-		t.Fatalf("no work_dir: got (%v, %v), want (nil, nil)", paths, missing)
+	root := t.TempDir()
+	docs := filepath.Join(root, "ai-1", "docs")
+	if err := os.MkdirAll(docs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docs, "requirements-brief.md"), []byte("brief"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// No work_dir: inputs are referenced in place by absolute path (the
+	// relative docs/<in>.md resolved against the studio workspace and could
+	// never be read), and nothing is copied anywhere.
+	s := &Service{artifactsRoot: root}
+	paths, missing := s.materializeInputs("ai-1", stage, worker)
+	if want := filepath.Join(docs, "requirements-brief.md"); paths["requirements-brief"] != want || len(paths) != 1 {
+		t.Fatalf("no work_dir paths = %v, want requirements-brief -> %s", paths, want)
+	}
+	if !reflect.DeepEqual(missing, []string{"award-plan"}) {
+		t.Fatalf("no work_dir missing = %v, want [award-plan]", missing)
+	}
+	brief := buildBrief("proj-1", stage, worker, "t", paths, missing)
+	if obj, _ := brief["objective"].(string); !strings.Contains(obj, filepath.Join(docs, "requirements-brief.md")) {
+		t.Fatalf("objective must reference the absolute input path: %q", obj)
 	}
 	s = &Service{}
 	if paths, missing := s.materializeInputs("ai-1", stage, config.Worker{Name: "prd", WorkDir: t.TempDir()}); paths != nil || missing != nil {

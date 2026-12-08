@@ -150,7 +150,8 @@ type Worker struct {
 	MaxConcurrency int `yaml:"max_concurrency,omitempty"`
 	// PermissionMode is the member tool permission mode; "" = default.
 	PermissionMode string `yaml:"permission_mode,omitempty"`
-	// ToolAllowlist narrows the member's tools; empty = studio default.
+	// ToolAllowlist is the member's tool surface; empty = the read-only file
+	// tools (agent-studio itself gives an allowlist-less member no tools).
 	ToolAllowlist []string `yaml:"tool_allowlist,omitempty"`
 	// Context is the resident per-member brief the studio prepends.
 	Context string `yaml:"context,omitempty"`
