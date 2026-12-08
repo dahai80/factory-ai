@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fusion-factory-ai"
-version = "0.1.5"
+version = "0.1.6"
 description = "Factory-ai — local delivery-pipeline control plane daemon (intake, dispatch, outbound, reports); pairs with dahai80/fusion-console"
 readme = "README.md"
 requires-python = ">=3.10"
