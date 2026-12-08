@@ -261,6 +261,37 @@ func TestReviewVerdictExtensionTolerant(t *testing.T) {
 	}
 }
 
+// TestReviewVerdictScopedToCurrentArtifact pins that a verdict judges one
+// version of the artifact: a fail on an earlier version no longer blocks the
+// gate once the redone artifact passes review, while a fail on the current
+// version still blocks it.
+func TestReviewVerdictScopedToCurrentArtifact(t *testing.T) {
+	f := newFixture(t)
+	rel, oldSHA := f.writeArtifact("S0", "review-s0.md", []byte("i have nothing to add"))
+	f.seedReview("S0", "review-s0.md", "fail", oldSHA)
+	// Stage redone: new content on disk, artifact row updated to match.
+	if err := os.WriteFile(f.absArtifact(rel), []byte("grounded screening report"), 0o644); err != nil {
+		t.Fatalf("rewrite artifact: %v", err)
+	}
+	newSHA, _, err := f.tr.HashFile(f.absArtifact(rel))
+	if err != nil {
+		t.Fatalf("hash rewritten artifact: %v", err)
+	}
+	if _, err := f.st.DB().Exec("UPDATE artifacts SET sha256 = ? WHERE rel_path = ?", newSHA, rel); err != nil {
+		t.Fatalf("update artifact row: %v", err)
+	}
+	f.seedApproval("screen-accept", "approved", newSHA)
+	wantFail(t, f.ev.Check(f.projectID, "S0"), "review verdict missing")
+
+	f.seedReview("S0", "review-s0.md", "pass", newSHA)
+	if res := f.ev.Check(f.projectID, "S0"); !res.Pass {
+		t.Fatalf("a fail on a superseded version must not block the passing current version, got: %s", res.Reason)
+	}
+
+	f.seedReview("S0", "review-s0.md", "fail", newSHA)
+	wantFail(t, f.ev.Check(f.projectID, "S0"), "review verdict", "want pass")
+}
+
 func TestG0MissingReviewArtifactFails(t *testing.T) {
 	f := newFixture(t)
 	// review verdict + approval exist, but no artifacts row and no file.
