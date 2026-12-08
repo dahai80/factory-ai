@@ -161,10 +161,11 @@ func (e *Evaluator) reviewArtifactPass(ec evalCtx, gateID, name string) GateResu
 	if !res.Pass {
 		return res
 	}
-	if _, res := e.checkStable(ec, gateID, art); !res.Pass {
+	current, res := e.checkStable(ec, gateID, art)
+	if !res.Pass {
 		return res
 	}
-	verdicts, err := e.reviewVerdicts(ec.projectID, ec.stageID, name)
+	verdicts, err := e.reviewVerdicts(ec.projectID, ec.stageID, name, current)
 	if err != nil {
 		return storeFail(gateID, err)
 	}
@@ -308,17 +309,23 @@ func (e *Evaluator) stageArtifacts(projectID, stageID string) ([]artifactRow, er
 	return out, rows.Err()
 }
 
-// reviewVerdicts reads every verdict recorded for (project, stage, artifact),
-// oldest first. Multiple rows are allowed; any non-pass verdict fails the
-// gate (fail-closed over conflicting rows). The artifact match is
+// reviewVerdicts reads the verdicts recorded for (project, stage, artifact)
+// that judged the artifact as it is now, oldest first: rows whose
+// reviewed_hash is the current on-disk hash, plus legacy rows that recorded
+// no hash. A verdict on an earlier version of the artifact is about content
+// that no longer exists — counting it made one failed review block the gate
+// forever, even after the stage was redone and the new version passed.
+// Multiple rows are allowed; any non-pass verdict among them fails the gate
+// (fail-closed over conflicting rows). The artifact match is
 // extension-tolerant (drill finding BP-13): the declared name is normalized
 // to its bare form, so a review row stored with the .md suffix is visible to
 // a gate declaring the bare name and vice versa.
-func (e *Evaluator) reviewVerdicts(projectID, stageID, artifact string) ([]string, error) {
+func (e *Evaluator) reviewVerdicts(projectID, stageID, artifact, currentHash string) ([]string, error) {
 	bare := strings.TrimSuffix(artifact, ".md")
 	rows, err := e.st.DB().Query(
-		"SELECT verdict FROM review_results WHERE project_id = ? AND stage = ? AND artifact IN (?, ?) ORDER BY rowid",
-		projectID, stageID, bare, bare+".md",
+		"SELECT verdict FROM review_results WHERE project_id = ? AND stage = ? AND artifact IN (?, ?) "+
+			"AND (reviewed_hash IS NULL OR reviewed_hash = '' OR reviewed_hash = ?) ORDER BY rowid",
+		projectID, stageID, bare, bare+".md", currentHash,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("read review_results project=%s stage=%s artifact=%s: %w", projectID, stageID, artifact, err)
