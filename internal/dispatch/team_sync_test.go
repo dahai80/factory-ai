@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -17,10 +18,15 @@ func TestMemberDefinitionPassesTuningThrough(t *testing.T) {
 	if plain["role"] != "req" || plain["privacy"] != "local-only" || plain["budget_tokens"] != briefTokenBudget || plain["max_concurrency"] != 1 {
 		t.Fatalf("plain member = %#v", plain)
 	}
-	for _, k := range []string{"model_tier", "model", "permission_mode", "tool_allowlist", "context"} {
+	for _, k := range []string{"model_tier", "model", "permission_mode", "context"} {
 		if _, ok := plain[k]; ok {
 			t.Errorf("plain member must not carry %s", k)
 		}
+	}
+	// An allowlist-less worker still gets the read-only file tools: the
+	// studio registers an empty allowlist as a zero-tool member.
+	if got := plain["tool_allowlist"]; !reflect.DeepEqual(got, defaultMemberTools) {
+		t.Errorf("plain member tool_allowlist = %#v, want %#v", got, defaultMemberTools)
 	}
 	tuned := memberDefinition(config.Worker{
 		Name: "rnd", ProviderPolicy: "cloud-allowed-with-approval", Description: "builds it",
@@ -31,6 +37,9 @@ func TestMemberDefinitionPassesTuningThrough(t *testing.T) {
 		tuned["max_concurrency"] != 3 || tuned["model_tier"] != "strong" || tuned["permission_mode"] != "approved" ||
 		tuned["context"] != "use go" || tuned["model"] != "gpt-6.2-sol" {
 		t.Fatalf("tuned member = %#v", tuned)
+	}
+	if got := tuned["tool_allowlist"]; !reflect.DeepEqual(got, []string{"file_read"}) {
+		t.Errorf("explicit tool_allowlist = %#v, want [file_read]", got)
 	}
 	if got := workerRunDeadline(config.Worker{RunTimeoutMinutes: 90}); got != 90*time.Minute {
 		t.Errorf("run deadline = %s", got)
