@@ -64,6 +64,12 @@ func TestBuildStageEmptyProductDirFailsRun(t *testing.T) {
 	if obj, _ := gotBrief["objective"].(string); !strings.Contains(obj, want+"/index.html") || !strings.Contains(obj, "file_write") {
 		t.Errorf("build objective must name the product dir and file_write: %q", obj)
 	}
+	if obj, _ := gotBrief["objective"].(string); !strings.Contains(obj, "overrides any default or writable-workspace hint") {
+		t.Errorf("build objective must override the studio workspace hint: %q", obj)
+	}
+	if strings.HasSuffix(want, "/app") {
+		t.Errorf("product dir must not end in /app (studio framing calls /app read-only): %s", want)
+	}
 	if g, _ := gotBrief["tool_guidance"].(string); strings.Contains(g, "read-only") {
 		t.Errorf("build tool_guidance must allow writes: %q", g)
 	}
