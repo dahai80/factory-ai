@@ -65,9 +65,12 @@ const (
 	buildTokenBudget = 200000
 
 	// buildDirName is the product directory a build stage writes into,
-	// inside the project tree (<artifactsRoot>/<code>/app/). The console
-	// lists the project tree and previews the top-most index.html.
-	buildDirName = "app"
+	// inside the project tree (<artifactsRoot>/<code>/product/). The console
+	// lists the project tree and previews the top-most index.html. Not
+	// "app": agent-studio's subagent framing says "System paths like /app
+	// are read-only", and a member steered away from <code>/app into the
+	// studio default workspace (first live run of v0.1.8).
+	buildDirName = "product"
 
 	// runDeadline bounds one member run. teams.run_member blocks for the
 	// whole run, so the goroutine carries its own generous deadline; a run
@@ -1407,6 +1410,7 @@ func buildStageBrief(projectID string, stage config.Stage, worker config.Worker,
 	return map[string]any{
 		"objective": fmt.Sprintf("Build the runnable product for project %s (lead title: %s) as specified by the input artifacts at %s. "+
 			"Write every source file with file_write under %s using absolute paths. "+
+			"This directory overrides any default or writable-workspace hint you were given: files written anywhere else are not part of the delivery and the stage fails when this directory is empty. "+
 			"A browser product must be a self-contained static app whose entry point is %s/index.html and that runs by opening that file directly in a browser: no build step, no package install, no CDN or network requests. "+
 			"Where the inputs leave a choice open, pick a sensible default, implement it, and list it in the report — do not stop to ask. "+
 			"Read back the files you wrote before replying. "+

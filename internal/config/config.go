@@ -116,7 +116,7 @@ type Stage struct {
 	// Kind selects the stage's work mode. Empty (or "doc") is the original
 	// document stage: read-only member, the run report becomes the output
 	// artifacts. "build" is a code-producing stage: the member writes the
-	// runnable product into the project tree (<artifacts>/<code>/app/) with
+	// runnable product into the project tree (<artifacts>/<code>/product/) with
 	// write-capable file tools, the run report becomes the output artifacts,
 	// and an ok run that left the product directory empty is recorded as
 	// failed (a refusal or a plan-only answer is never a delivery).
