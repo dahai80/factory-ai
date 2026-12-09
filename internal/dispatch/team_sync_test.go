@@ -14,7 +14,7 @@ import (
 // member mapping: tuning fields ride through under the studio names, and
 // zero values keep the previous fixed defaults.
 func TestMemberDefinitionPassesTuningThrough(t *testing.T) {
-	plain := memberDefinition(config.Worker{Name: "req", ProviderPolicy: "local-only"})
+	plain := memberDefinition(config.Worker{Name: "req", ProviderPolicy: "local-only"}, false)
 	if plain["role"] != "req" || plain["privacy"] != "local-only" || plain["budget_tokens"] != briefTokenBudget || plain["max_concurrency"] != 1 {
 		t.Fatalf("plain member = %#v", plain)
 	}
@@ -32,7 +32,7 @@ func TestMemberDefinitionPassesTuningThrough(t *testing.T) {
 		Name: "rnd", ProviderPolicy: "cloud-allowed-with-approval", Description: "builds it",
 		ModelTier: "strong", Model: "gpt-6.2-sol", BudgetTokens: 120000, MaxConcurrency: 3, PermissionMode: "acceptEdits",
 		ToolAllowlist: []string{"file_read"}, Context: "use go", RunTimeoutMinutes: 90,
-	})
+	}, false)
 	if tuned["role"] != "builds it" || tuned["privacy"] != "" || tuned["budget_tokens"] != 120000 ||
 		tuned["max_concurrency"] != 3 || tuned["model_tier"] != "strong" || tuned["permission_mode"] != "approved" ||
 		tuned["context"] != "use go" || tuned["model"] != "gpt-6.2-sol" {
@@ -59,7 +59,7 @@ func TestMemberDefinitionMapsPermissionModesToStudioNames(t *testing.T) {
 		"default":           "default",
 		"plan":              "plan",
 	} {
-		got := memberDefinition(config.Worker{Name: "rnd", PermissionMode: in})["permission_mode"]
+		got := memberDefinition(config.Worker{Name: "rnd", PermissionMode: in}, false)["permission_mode"]
 		if got != want {
 			t.Errorf("permission_mode %q -> %v, want %q", in, got, want)
 		}

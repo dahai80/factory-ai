@@ -741,3 +741,18 @@ func TestRatesDeployedFixture(t *testing.T) {
 		t.Errorf("testdata/deployed/rates.yaml drifted from repo-root rates.yaml; re-sync the fixture so it stays byte-identical to the deployed config")
 	}
 }
+
+func TestValidateStageKind(t *testing.T) {
+	cfg, err := Load(filepath.Join("testdata", "valid"))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	cfg.Pipeline.Stages[0].Kind = StageKindBuild
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("build kind must validate: %v", err)
+	}
+	cfg.Pipeline.Stages[0].Kind = "deploy"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "invalid kind") {
+		t.Errorf("unknown kind must fail, got %v", err)
+	}
+}

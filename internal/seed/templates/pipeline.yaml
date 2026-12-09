@@ -45,20 +45,22 @@ stages:
       reviews: []
     - id: S3
       role: rnd
+      kind: build
       gates:
           - G3
       inputs:
           - delivery-plan
       outputs:
-          - acceptance-pack
+          - build-report
       reviews:
-          - acceptance-pack
+          - build-report
     - id: S4
       role: valid
       gates:
           - G2
       inputs:
-          - acceptance-pack
+          - delivery-plan
+          - build-report
       outputs:
           - acceptance-report
       reviews:

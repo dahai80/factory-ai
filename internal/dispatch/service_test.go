@@ -298,7 +298,7 @@ func TestBuildBriefFieldValues(t *testing.T) {
 		Outputs: []string{"quote", "pricing-sheet"},
 	}
 	worker := config.Worker{Name: "req", ProviderPolicy: "local-only", ModelFamily: "glm"}
-	brief := buildBrief("proj-abc", stage, worker, "Build the thing", nil, nil)
+	brief := buildBrief("proj-abc", stage, worker, "Build the thing", nil, nil, "")
 	if got := brief["objective"]; got != "Produce quote, pricing-sheet for project proj-abc based on input artifacts at docs/requirements-brief.md; lead title: Build the thing" {
 		t.Errorf("objective: got %q", got)
 	}
@@ -335,7 +335,7 @@ func TestBuildBriefMaterializedInputPaths(t *testing.T) {
 	worker := config.Worker{Name: "prd", ProviderPolicy: "local-only", ModelFamily: "glm"}
 	brief := buildBrief("proj-abc", stage, worker, "Build it", map[string]string{
 		"requirements-brief": "/w/prd/proj-abc/docs/requirements-brief.md",
-	}, []string{"award-plan"})
+	}, []string{"award-plan"}, "")
 	obj, _ := brief["objective"].(string)
 	if !strings.Contains(obj, "/w/prd/proj-abc/docs/requirements-brief.md") {
 		t.Errorf("objective must reference the materialized absolute path: %q", obj)
@@ -351,7 +351,7 @@ func TestBuildBriefMaterializedInputPaths(t *testing.T) {
 func TestBuildBriefWithoutInputsReferencesNoBodies(t *testing.T) {
 	stage := config.Stage{ID: "S0", Role: "req", Outputs: []string{"requirements-brief"}}
 	worker := config.Worker{Name: "req", ProviderPolicy: "local-only", ModelFamily: "glm"}
-	brief := buildBrief("proj-abc", stage, worker, "Lead title here", nil, nil)
+	brief := buildBrief("proj-abc", stage, worker, "Lead title here", nil, nil, "")
 	obj, _ := brief["objective"].(string)
 	if strings.Contains(obj, "docs/") {
 		t.Errorf("stage with no inputs must not reference input paths: %q", obj)
@@ -456,7 +456,7 @@ func TestMaterializeInputsSkippedWithoutWorkDirOrRoot(t *testing.T) {
 	if !reflect.DeepEqual(missing, []string{"award-plan"}) {
 		t.Fatalf("no work_dir missing = %v, want [award-plan]", missing)
 	}
-	brief := buildBrief("proj-1", stage, worker, "t", paths, missing)
+	brief := buildBrief("proj-1", stage, worker, "t", paths, missing, "")
 	if obj, _ := brief["objective"].(string); !strings.Contains(obj, filepath.Join(docs, "requirements-brief.md")) {
 		t.Fatalf("objective must reference the absolute input path: %q", obj)
 	}
