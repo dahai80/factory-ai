@@ -29,6 +29,7 @@ func buildService(t *testing.T, f *fixture, fn func(brief map[string]any) studio
 	t.Helper()
 	_, sock := newFakeStudio(t, nil)
 	svc := f.newService(sock)
+	svc.studioWorkspace = filepath.Join(f.root, "studio-ws")
 	svc.registerFn = func(context.Context, map[string]any) error { return nil }
 	svc.addTaskFn = func(context.Context, string, string, string, string) error { return nil }
 	svc.runFn = func(_ context.Context, _, _, _ string, brief map[string]any) (studioclient.RunResult, error) {
@@ -57,15 +58,15 @@ func TestBuildStageEmptyProductDirFailsRun(t *testing.T) {
 	if e, _ := f.runRow(t, runID)["error"].(string); !strings.Contains(e, "produced no files") {
 		t.Errorf("error = %q, want the empty-product reason", e)
 	}
-	want := filepath.Join(f.root, "ai-0001", buildDirName)
+	want := filepath.Join(f.root, "studio-ws", teamName, "ai-0001", buildDirName)
 	if got := briefBuildDir(gotBrief); got != want {
 		t.Errorf("brief build_dir = %q, want %q", got, want)
 	}
 	if obj, _ := gotBrief["objective"].(string); !strings.Contains(obj, want+"/index.html") || !strings.Contains(obj, "file_write") {
 		t.Errorf("build objective must name the product dir and file_write: %q", obj)
 	}
-	if obj, _ := gotBrief["objective"].(string); !strings.Contains(obj, "overrides any default or writable-workspace hint") {
-		t.Errorf("build objective must override the studio workspace hint: %q", obj)
+	if obj, _ := gotBrief["objective"].(string); !strings.Contains(obj, "inside your writable workspace") {
+		t.Errorf("build objective must place the product inside the studio workspace: %q", obj)
 	}
 	if strings.HasSuffix(want, "/app") {
 		t.Errorf("product dir must not end in /app (studio framing calls /app read-only): %s", want)
@@ -99,6 +100,30 @@ func TestBuildStageWithProductRecordsReport(t *testing.T) {
 	})
 	waitFor(t, "build report recorded as the stage artifact", func() bool {
 		return countRows(t, f.st.DB(), "SELECT COUNT(*) FROM artifacts") > 0
+	})
+	got, err := os.ReadFile(filepath.Join(f.root, "ai-0001", buildDirName, "index.html"))
+	if err != nil || !strings.Contains(string(got), "<canvas>") {
+		t.Errorf("product must be copied into the project tree: %v %q", err, got)
+	}
+}
+
+func TestBuildStageRerunStartsFromEmptyWorkDir(t *testing.T) {
+	f := newFixture(t)
+	markBuild(t, f, "S0")
+	f.seedProject("proj-1", "active")
+	stale := filepath.Join(f.root, "studio-ws", teamName, "ai-0001", buildDirName)
+	_ = os.MkdirAll(stale, 0o755)
+	_ = os.WriteFile(filepath.Join(stale, "index.html"), []byte("old"), 0o644)
+	svc := buildService(t, f, func(map[string]any) studioclient.RunResult {
+		return studioclient.RunResult{Status: "completed", Summary: "cannot write there", TokensSpent: 1}
+	})
+	res, err := svc.Dispatch("proj-1", "S0")
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	runID := res["run_id"].(string)
+	waitFor(t, "rerun with only stale files to fail", func() bool {
+		return f.runRow(t, runID)["status"] == "error"
 	})
 }
 

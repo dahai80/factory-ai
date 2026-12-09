@@ -64,12 +64,14 @@ const (
 	// every turn) does not fit the 50k document budget.
 	buildTokenBudget = 200000
 
-	// buildDirName is the product directory a build stage writes into,
-	// inside the project tree (<artifactsRoot>/<code>/product/). The console
-	// lists the project tree and previews the top-most index.html. Not
-	// "app": agent-studio's subagent framing says "System paths like /app
-	// are read-only", and a member steered away from <code>/app into the
-	// studio default workspace (first live run of v0.1.8).
+	// buildDirName names the product directory of a build stage. The member
+	// writes into <studio workspace>/factory-ai/<code>/product/ — agent-studio
+	// frames every subagent with "write under the writable workspace", and
+	// members refuse or redirect paths outside it (live runs of v0.1.8 and
+	// v0.1.9) — and an ok run's tree is then copied into the project tree
+	// (<artifactsRoot>/<code>/product/), which the console lists and
+	// previews (top-most index.html). Not "app": the same framing calls
+	// /app read-only.
 	buildDirName = "product"
 
 	// runDeadline bounds one member run. teams.run_member blocks for the
@@ -107,6 +109,12 @@ const (
 // output artifacts to the project tree under artifactsRoot (the config root
 // containing the ai-XXXX dirs) and records the artifacts rows + events.
 type Service struct {
+	// studioWorkspace overrides the agent-studio writable workspace root
+	// (tests); empty = FUSION_WORKSPACE_DIR, else
+	// ~/.fusion-agent-studio/workspaces — the root agent-studio's file
+	// tools and subagent framing use.
+	studioWorkspace string
+
 	cfg           *config.Config
 	cl            *studioclient.Client
 	st            *store.Store
@@ -319,12 +327,20 @@ func (s *Service) Dispatch(projectID, stageID string) (map[string]any, error) {
 	inputPaths, missingInputs := s.materializeInputs(code, stage, worker)
 	buildDir := ""
 	if stage.IsBuild() {
-		buildDir = filepath.Join(s.artifactsRoot, code, buildDirName)
+		buildDir = s.buildWorkDir(code)
+		// Engine-owned scratch dir: start every build run empty so a rerun
+		// that writes nothing cannot pass on a previous run's files.
+		if err := os.RemoveAll(buildDir); err != nil {
+			log.Printf("dispatch: stage %s: clear build dir %s: %v", stageID, buildDir, err)
+		}
 		if err := os.MkdirAll(buildDir, dirPerm); err != nil {
 			log.Printf("dispatch: stage %s: create build dir %s: %v (member file_write creates it on demand)", stageID, buildDir, err)
 		}
 	}
 	brief := buildBrief(projectID, stage, worker, leadTitle, inputPaths, missingInputs, buildDir)
+	if buildDir != "" {
+		brief["metadata"].(map[string]any)["product_dir"] = filepath.Join(s.artifactsRoot, code, buildDirName)
+	}
 	go s.executeRun(runID, projectID, stageID, worker, taskID, brief)
 
 	log.Printf("dispatch: dispatched run=%s project=%s stage=%s role=%s task=%s", runID, projectID, stageID, stage.Role, taskID)
@@ -444,8 +460,12 @@ func (s *Service) executeRun(runID, projectID, stageID string, worker config.Wor
 				log.Printf("dispatch: run %s: build stage %s left %s empty, recording as error", runID, stageID, dir)
 				res.Error = fmt.Sprintf("build stage produced no files under %s (a plan or refusal is not a delivery)", dir)
 				status = statusError
+			} else if copied, err := replaceTree(dir, briefProductDir(brief)); err != nil {
+				log.Printf("dispatch: run %s: build stage %s: copy product into project tree: %v, recording as error", runID, stageID, err)
+				res.Error = fmt.Sprintf("build stage wrote %d file(s) under %s but copying them into the project failed: %v", n, dir, err)
+				status = statusError
 			} else {
-				log.Printf("dispatch: run %s: build stage %s wrote %d file(s) under %s", runID, stageID, n, dir)
+				log.Printf("dispatch: run %s: build stage %s wrote %d file(s) under %s, copied %d into %s", runID, stageID, n, dir, copied, briefProductDir(brief))
 			}
 		}
 	}
@@ -736,6 +756,77 @@ func memberBudget(w config.Worker, build bool) int {
 		return workerBriefBudget(w)
 	}
 	return buildTokenBudget
+}
+
+// buildWorkDir is where the build member writes the product for project
+// code: <studio workspace>/factory-ai/<code>/product.
+func (s *Service) buildWorkDir(code string) string {
+	return filepath.Join(s.studioWorkspaceRoot(), teamName, code, buildDirName)
+}
+
+// studioWorkspaceRoot mirrors agent-studio's tools.file_tools.workspace_root.
+func (s *Service) studioWorkspaceRoot() string {
+	if s.studioWorkspace != "" {
+		return s.studioWorkspace
+	}
+	if raw := strings.TrimSpace(os.Getenv("FUSION_WORKSPACE_DIR")); raw != "" {
+		if p, err := expandTilde(raw); err == nil {
+			return p
+		}
+		return raw
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return filepath.Join(".fusion-agent-studio", "workspaces")
+	}
+	return filepath.Join(home, ".fusion-agent-studio", "workspaces")
+}
+
+// briefProductDir is the project-tree product dir a build-stage brief
+// carries in its metadata.
+func briefProductDir(brief map[string]any) string {
+	md, _ := brief["metadata"].(map[string]any)
+	dir, _ := md["product_dir"].(string)
+	return dir
+}
+
+// replaceTree replaces dst with a copy of the regular files under src
+// (relative layout kept; symlinks and special files skipped) and returns the
+// number of files copied. dst is engine-owned (<code>/product).
+func replaceTree(src, dst string) (int, error) {
+	if dst == "" {
+		return 0, errors.New("no product dir")
+	}
+	if err := os.RemoveAll(dst); err != nil {
+		return 0, fmt.Errorf("clear %s: %w", dst, err)
+	}
+	n := 0
+	err := filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, dirPerm)
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(target, data, filePerm); err != nil {
+			return err
+		}
+		n++
+		return nil
+	})
+	return n, err
 }
 
 // briefBuildDir is the product directory a build-stage brief carries in its
@@ -1409,8 +1500,8 @@ func buildBrief(projectID string, stage config.Stage, worker config.Worker, lead
 func buildStageBrief(projectID string, stage config.Stage, worker config.Worker, leadTitle, inputRef, missingNote, buildDir string) map[string]any {
 	return map[string]any{
 		"objective": fmt.Sprintf("Build the runnable product for project %s (lead title: %s) as specified by the input artifacts at %s. "+
-			"Write every source file with file_write under %s using absolute paths. "+
-			"This directory overrides any default or writable-workspace hint you were given: files written anywhere else are not part of the delivery and the stage fails when this directory is empty. "+
+			"Write every source file with file_write under %s (inside your writable workspace) using absolute paths. "+
+			"The pipeline copies exactly this directory into the project as the delivery: files written anywhere else are not delivered, and the stage fails when this directory is empty. "+
 			"A browser product must be a self-contained static app whose entry point is %s/index.html and that runs by opening that file directly in a browser: no build step, no package install, no CDN or network requests. "+
 			"Where the inputs leave a choice open, pick a sensible default, implement it, and list it in the report — do not stop to ask. "+
 			"Read back the files you wrote before replying. "+
