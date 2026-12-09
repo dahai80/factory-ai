@@ -48,7 +48,7 @@ const (
 
 	// daemonVersion is stamped by the release workflow via -ldflags and
 	// printed by --version (the Homebrew formula's test block uses it).
-	daemonVersion = "0.1.7"
+	daemonVersion = "0.1.8"
 
 	// Channel-bridge sidecar (M2 task 8): the script ships in this repo under
 	// sidecar/channel-bridge; the poller cadence is fixed at one minute.
