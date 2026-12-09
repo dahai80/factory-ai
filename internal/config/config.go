@@ -113,7 +113,24 @@ type Stage struct {
 	Inputs  []string `yaml:"inputs"`
 	Outputs []string `yaml:"outputs"`
 	Reviews []string `yaml:"reviews"`
+	// Kind selects the stage's work mode. Empty (or "doc") is the original
+	// document stage: read-only member, the run report becomes the output
+	// artifacts. "build" is a code-producing stage: the member writes the
+	// runnable product into the project tree (<artifacts>/<code>/app/) with
+	// write-capable file tools, the run report becomes the output artifacts,
+	// and an ok run that left the product directory empty is recorded as
+	// failed (a refusal or a plan-only answer is never a delivery).
+	Kind string `yaml:"kind,omitempty"`
 }
+
+// Stage kinds (pipeline.yaml stages[].kind).
+const (
+	StageKindDoc   = "doc"
+	StageKindBuild = "build"
+)
+
+// IsBuild reports whether s is a code-producing stage.
+func (s Stage) IsBuild() bool { return s.Kind == StageKindBuild }
 
 type Gate struct {
 	ID   string `yaml:"id"`
@@ -490,6 +507,9 @@ func (c *Config) Validate() error {
 		stages[s.ID] = true
 		if s.Role == "" {
 			return fmt.Errorf("stage %q has empty role", s.ID)
+		}
+		if s.Kind != "" && s.Kind != StageKindDoc && s.Kind != StageKindBuild {
+			return fmt.Errorf("stage %q has invalid kind %q (want doc or build)", s.ID, s.Kind)
 		}
 		if !workers[s.Role] {
 			return fmt.Errorf("stage %q role %q not found in team workers", s.ID, s.Role)
