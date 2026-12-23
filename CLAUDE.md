@@ -41,10 +41,16 @@ Historical plan/spec docs above keep their original `bizplane` filenames; they l
 | `internal/sm` | State machine over declared stages (S0..S5 linear in M0); overlays + terminals |
 | `internal/gates` | Deterministic gate evaluator `G0/G1/G1b/G2/G3/G4/G5a/G5b` |
 | `internal/approvals` | Hash-bound approval request/decide/list; `LatestApprovedPrice(projectID, action)` reads the G1 quote price (M3a) |
+| `internal/studioclient` | agent-studio run client: newline-framed JSON-RPC over UDS (`--studio-sock`, default `/tmp/fusion-studio.sock`), auth bootstrap (loopback keychain key `factory-ai-m1`), cached JWT with re-login on 401, `teams.register`/`teams.add_task`/`teams.run_member`/`teams.run_usage` with caller-chosen deadlines |
+| `internal/dispatch` | Async run execution: `run.dispatch` → `runs` row + goroutine (panic recovery, 30 min deadline) → `teams.run_member` → artifact write-back to `ai-XXXX/docs/` + `costs` row on every terminal run; clients poll `run.list` |
+| `internal/outbound` | Outbound drafts: RFC-5322 email rendering to `<data>/drafts/*.eml`, delivery rows (`sent_at` NULL), acceptance recording — draft-only, no SMTP dialing from this package |
+| `internal/report` | Weekly commercial report: ticker-driven build (no RPC trigger), markdown artifact to `<config-root>/reports/`, red-line check, operator self-send via the sidecar |
 | `internal/retro` | Quote-vs-actual retro (M3a): S2 `retro.note`, fail-closed archive artifact + `retro.recorded`, `retro.get` |
 | `internal/readiness` | P1-P5 probes (config incl. email leg, template, team binding, outbound dry-run, platform source) |
-| `internal/rpc` | UDS JSON-RPC 2.0 server (newline-delimited, serial per connection); 20 M0 methods; `rpc.hello` binding `{name:"factory-ai", version:"0.1.0"}` is controller-binding |
+| `internal/seed` | First-start config seeding: writes embedded template configs into a FRESH config root (additive only — never reads/overwrites an existing file); PyPI/Homebrew installs ship no config dir, so seeding keeps the fail-closed startup from dead-ending |
+| `internal/rpc` | UDS JSON-RPC 2.0 server (newline-delimited, serial per connection); methods split across `service.go` + `source.go`/`rules.go`/`outbound_config.go`/`team.go`; `rpc.hello` binding `{name:"factory-ai", version:"0.1.0"}` is controller-binding |
 | `scripts/start.sh` | Lifecycle `start/stop/status/restart`; pid + log under `<dir>/logs/` |
+| `packaging/` | Release packaging: `pyproject.toml` + `build-wheel.sh` + `launcher.py` (per-platform PyPI wheels wrapping the Go binary; `factory-ai` console script pins `FUSION_FACTORY_AI_SIDECAR_PYTHON`) and `homebrew/factory-ai.rb` (tap formula, tarball sha256-stamped) |
 | `scripts/backup.sh` / `restore.sh` / `verify-restore.sh` | DR drill (M3a): online VACUUM INTO snapshot + manifest, manifest-verified restore with live-root guard (exit 2 without `--allow-live`), restore proof (manifest re-check + `config.validate` + full event hash-chain replay, "VERIFY OK <n>") |
 
 ## Commands
@@ -53,13 +59,49 @@ Historical plan/spec docs above keep their original `bizplane` filenames; they l
 go build ./...                                   # compile
 go build -o bin/factory-ai ./cmd/factory-ai   # produce the binary
 go vet ./...                                     # static checks
-go test ./... -count=1                           # tests (339 across 18 packages)
+go test ./... -count=1                           # tests (350 across 19 packages)
 gofmt -l .                                       # format check (tabs; gofmt wins)
 ./scripts/start.sh start|stop|status|restart     # service lifecycle
 ```
 
-Full runbook, config-root requirements, data-root layout, and the 20-method
-API table: see `README.md` / `README_CN.md`.
+`cmd/factory-ai/e2e_test.go` boots the real binary against a temp data dir
+and exercises the full wire surface. The Python sidecar has its own
+stdlib-unittest suite under `sidecar/channel-bridge/` (run with the venv
+python, no pytest needed).
+
+Full runbook, config-root requirements, data-root layout, flags/env table,
+and the API method table: see `README.md` / `README_CN.md`.
+
+## Install / release
+
+Two distribution channels, both auto-resolving the sidecar interpreter:
+`pip install fusion-factory-ai` (per-platform wheels) and
+`brew install dahai80/fusion-mlx/factory-ai` (tap formula). Release flow:
+tag push (`v*`) drives `.github/workflows/release.yml` (tarballs + wheels;
+wheels publish to PyPI via Trusted Publishing) — then bump the version in
+`packaging/pyproject.toml`, stamp the tarball sha256s into
+`packaging/homebrew/factory-ai.rb`, and update the tap formula.
+
+## M1 delivery loop
+
+M1 activates headless agent execution on top of the M0 state machine; gates
+themselves are untouched — M1 fills their inputs. `run.dispatch
+{project_id, stage}` creates a `runs` row (`running`) + `run.dispatched`
+event, ensures the team/task mapping on agent-studio idempotently
+(`teams.register`, task `<project>-<stage>`; registry is in-memory on the
+studio daemon — re-registration after a studio restart is expected), runs
+`teams.run_member` in a goroutine (30 min deadline, panic recovered into a
+`run.failed` row), and returns `{run_id, task_id, status:"running"}` —
+clients poll `run.list`. A second dispatch while a run is pending/running
+for the same project+stage is `-32000`. On success each declared stage
+output is written to `ai-XXXX/docs/<name>.md` (from the member's
+`artifact_ref`, fallback `result.summary`), sha256-hashed into an
+`artifacts` row + `artifact.recorded`; one `costs` row is recorded on EVERY
+terminal run (ok/capped/error) from `teams.run_usage` — capped and error
+runs record costs but write NO artifacts (fail closed, gate fails honestly).
+`outbound.send` renders a draft `.eml` + delivery row (`sent_at` NULL); the
+operator hand-edits the `To:` header between `outbound.send` and
+`outbound.transmit`, and a sent draft blocks re-send (O_EXCL) until removed.
 
 ## M2 additions
 
@@ -211,6 +253,30 @@ deliberately not editable (operator address is approval-exempt).
 was test-only, which left both `outbound.config.*` AND `source.rules.apply`
 unusable against a live daemon. Console side (separate repo): P4 detail
 form over `GET/POST /api/pipeline/outbound/config`.
+
+## Team role editing (live)
+
+`team.get` returns the deployed team (team.yaml workers, per-stage role +
+gate assignments, budget/concurrency/timeout limits). `team.update` replaces
+the team.yaml worker list (validated: ≥1 worker, no duplicate names, stages
+must exist in pipeline.yaml, a stage's assigned role must exist) and
+re-registers with the studio daemon; a sync failure is surfaced as
+`sync_error` but non-fatal — the next dispatch retries registration.
+`team.sync` forces the studio round trip. Console side (separate repo):
+per-member role editor.
+
+## M4d additions
+
+M4d (batch finance read, fixes #18/#19) adds `project.finance_summary` — a
+param-free read-only verb returning one row per project: `has_approved_quote`
+(explicit boolean so active pre-G1 vs post-G1 projects are distinguishable),
+`quote_price` from `approvals.LatestApprovedPrice(projectID, "quote-approve")`
+(newest priced approved row wins; null when missing, never zero), `currency`
+from `rates.yaml` (default `CNY`), and per-project cost sums
+(`tokens_in`/`tokens_out`/`est_cost`, dispatch cost only — no payment
+semantics). Implementation: `internal/rpc/finance.go`.
+
+## Boundaries
 
 ## Boundaries
 

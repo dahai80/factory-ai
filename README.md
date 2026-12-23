@@ -22,6 +22,7 @@ cgo-free driver, `gopkg.in/yaml.v3`):
 | --- | --- |
 | `cmd/factory-ai` | Binary wiring: flag/env resolution, dependency construction, graceful SIGINT/SIGTERM shutdown |
 | `internal/config` | Config-root loader (strict YAML, unknown fields fail closed) + validation |
+| `internal/seed` | First-start config seeding: writes embedded template configs into a FRESH config root (additive only — existing files never read or overwritten); keeps the fail-closed startup from dead-ending on PyPI/Homebrew installs that ship no config dir |
 | `internal/store` | SQLite handle (WAL, foreign keys, 5s busy timeout), embedded forward-only migrations, schema v1 |
 | `internal/events` | Hash-chained append-only event log over the `events` table (sha256 `prev_hash` chain) |
 | `internal/tree` | On-disk artifact tree under the data root; every path input is containment-checked, never sanitized |
@@ -238,7 +239,7 @@ intact. M0 serves one connection at a time, serially.
 `{"name":"factory-ai","version":"0.1.0"}` is controller-binding — the console
 refuses business routes unless both values match.
 
-All 36 methods (M0 + M1 + M2 + M3a + M4a + M4b + M4c):
+All 37 methods (M0 + M1 + M2 + M3a + M4a + M4b + M4c + M4d):
 
 | Method | Purpose |
 | --- | --- |
@@ -251,6 +252,7 @@ All 36 methods (M0 + M1 + M2 + M3a + M4a + M4b + M4c):
 | `project.get` | One project by id |
 | `project.transition` | The only mutation path into the state machine: next stage entry, terminal request (`reject`/`lose`), or `archived` close-out; runs the gate evaluator and surfaces the gate reason on failure |
 | `project.resume` | Clear the paused overlay on the project's open stage run (operator lever after a budget-cap pause); overlay only — `projects.status` untouched, the next dispatch stays operator-triggered |
+| `project.finance_summary` | Read-only batch quote read for the console dashboards: one row per project with `has_approved_quote`, the newest approved project-bound `quote-approve` price (`quote_price` — null when missing, never zero), the configured quote currency from `rates.yaml`, and per-project cost sums (`tokens_in`/`tokens_out`/`est_cost`, dispatch cost only — no payment semantics inferred) |
 | `approval.request` | Register a hash-bound approval subject (optional `project_id` binding; unknown project = `-32602`, no row) |
 | `approval.decide` | Decide one approval (optional `price_override` string — the G1 quote price stored in the row snapshot; RPC-boundary validated, M3b) |
 | `approval.list` | All approvals |
@@ -647,8 +649,10 @@ Historical plan/spec docs above keep their original `bizplane` filenames; they l
   idempotent.
 - RPC serve is serial: one connection at a time, requests processed
   sequentially per connection (dispatch work itself runs in the background).
-- Config seeding is pending: the default config root is empty until the
-  required files are created manually.
+- Config seeding is additive-only: a FRESH config root gets the embedded
+  template configs on first start (dormant placeholders); an existing config
+  root is never read, compared, or overwritten — the operator still fills in
+  real values via the readiness probes.
 - No fusion-supervisor integration: lifecycle is owned by
   `scripts/start.sh` per the spec.
 - Subagent usage/tokens are recorded as 0: the agent-studio daemon does not
