@@ -19,6 +19,7 @@ JSON-RPC 2.0 控制面。
 | --- | --- |
 | `cmd/factory-ai` | 二进制装配：flag/env 解析、依赖构造、SIGINT/SIGTERM 优雅退出 |
 | `internal/config` | 配置根加载（严格 YAML，未知字段直接失败）+ 校验 |
+| `internal/seed` | 首启配置播种：向全新配置根写入内嵌模板（仅增量 —— 已存在文件绝不读取或覆盖）；让 PyPI/Homebrew 安装（不带配置目录）不至于在 fail-closed 启动上死锁 |
 | `internal/store` | SQLite 句柄（WAL、外键、5s busy timeout）、内嵌前向迁移、schema v1 |
 | `internal/events` | 基于 `events` 表的哈希链只追加事件日志（sha256 `prev_hash` 链） |
 | `internal/tree` | 数据根下的落盘产物树；所有路径输入做包含性校验，绝不改写 |
@@ -133,11 +134,12 @@ socket 文件。
 严格性：YAML 文件解码时拒绝未知字段；重复的 worker/gate/stage id、未声明
 的引用、非法枚举值都是启动错误。
 
-**默认配置根目前尚未附带这些文件。** 请在首次启动前手工创建，或将
-`--config-root`（`start.sh` 场景用 `FUSION_FACTORY_AI_CONFIG_ROOT`）指向一个
-已准备好的目录。新的 `ai-XXXX` 项目目录由 `project.create` **创建在配置根**
-（扫描现有 `ai-NNNN` 目录分配下一个可用编号，docs 骨架从 `ai-template/`
-复制）。
+**全新配置根在首次启动时由内嵌模板自动播种**（仅增量：已存在的文件绝不
+读取、比较或覆盖 —— 占位符为休眠状态，就绪探针会指引操作员填入真实值）。
+也可将 `--config-root`（`start.sh` 场景用 `FUSION_FACTORY_AI_CONFIG_ROOT`）
+指向一个已准备好的目录。新的 `ai-XXXX` 项目目录由 `project.create`
+**创建在配置根**（扫描现有 `ai-NNNN` 目录分配下一个可用编号，docs 骨架从
+`ai-template/` 复制）。
 
 ## 数据根布局
 
@@ -220,7 +222,7 @@ M0 同一时刻只处理一条连接，连接内串行。
 `{"name":"factory-ai","version":"0.1.0"}` 为控制器绑定值 —— 两个值不匹配时
 控制台拒绝业务路由。
 
-全部 36 个方法（M0 + M1 + M2 + M3a + M4a + M4b + M4c）：
+全部 37 个方法（M0 + M1 + M2 + M3a + M4a + M4b + M4c + M4d）：
 
 | 方法 | 用途 |
 | --- | --- |
@@ -233,6 +235,7 @@ M0 同一时刻只处理一条连接，连接内串行。
 | `project.get` | 按 id 取一个项目 |
 | `project.transition` | 进入状态机的唯一变更路径：进入下一阶段、终态请求（`reject`/`lose`）、或 `archived` 收尾；运行门禁求值器，失败时透出门禁原因 |
 | `project.resume` | 清除项目开放阶段运行上的暂停覆盖（预算上限暂停后的操作员恢复手段）；仅覆盖层 —— 不动 `projects.status`，下一次派发仍由操作员触发 |
+| `project.finance_summary` | 面向控制台仪表盘的只读批量报价读取：每项目一行，含 `has_approved_quote`、最新已批准的项目级 `quote-approve` 价格（`quote_price` —— 缺失即 null，绝不为零）、来自 `rates.yaml` 的报价币种，以及每项目成本合计（`tokens_in`/`tokens_out`/`est_cost`，仅为派发成本 —— 不推断任何支付语义） |
 | `approval.request` | 登记一个哈希绑定的审批对象（可选 `project_id` 绑定；未知项目 = `-32602`，不写行） |
 | `approval.decide` | 决定一个审批（可选 `price_override` 字符串 —— 存入行快照的 G1 报价；RPC 边界校验，M3b） |
 | `approval.list` | 全部审批 |
