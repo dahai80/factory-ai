@@ -167,10 +167,19 @@ func (s *Service) Request(subjectType, subjectHash, action string, projectID ...
 // price_override wins — rejected rows and rows without a price are skipped.
 // Returns ok=false when no such row exists.
 func (s *Service) LatestApprovedPrice(projectID, action string) (string, bool, error) {
+	return s.LatestApprovedPriceWith(s.st.DB(), projectID, action)
+}
+
+// LatestApprovedPriceWith reads the same newest approved price through q.
+// Callers holding the store's serialized write transaction must pass that
+// transaction rather than acquiring another connection from the write pool.
+func (s *Service) LatestApprovedPriceWith(q interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}, projectID, action string) (string, bool, error) {
 	if projectID == "" || action == "" {
 		return "", false, fmt.Errorf("approvals: LatestApprovedPrice requires a non-empty project_id and action")
 	}
-	rows, err := s.st.DB().Query(
+	rows, err := q.Query(
 		"SELECT channel_snapshot_json FROM approvals "+
 			"WHERE project_id = ? AND action = ? AND status = ? "+
 			"ORDER BY rowid DESC",

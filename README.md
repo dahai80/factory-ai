@@ -743,3 +743,69 @@ Console side (separate repo): 忽略 button per browsed row (reject
 feedback with the row snapshot), and a rules-proposal card above the
 email list (fetches propose on every browse refresh, apply button posts
 the rules back and reloads the pipeline config).
+
+## Commercial control plane (V2.2.1)
+
+The V2.2.1 commercial layer turns factory-ai into the authoritative control
+plane for the auto-business loop: access policies, commercial intents,
+production correlation, durable operations, outbound-compliance approvals,
+evidence, resource ownership, a USD-minor budget ledger, pilot labor imports
+and business reporting. 51 additional RPC methods are registered alongside
+the M0-M4 set (91 total) and every one fails closed (`-32000`, pinned
+message) until its backend is wired — the daemon main wires all of them.
+
+- **Access policies** (`policy.publish` / `policy.authorize` / `policy.purge`):
+  Ed25519-free local publish flow with optimistic versioning (`expected_previous`),
+  valid modes `disabled|manual|read|prepare|execute`, mandatory evidence ref
+  + review metadata + expiry. Publishing requires `secure_delete=ON` (the
+  default DSN).
+- **Commercial intents** (`commercial.bid` / `delivery` / `external_action` /
+  `transition` / `freeze` / `register_production`): idempotency-keyed intent
+  rows; replaying a key with different input is a typed conflict, an intent
+  permanently occupies its opportunity/milestone slot, accepted deliveries
+  are immutable, freeze needs evidence + reason and honors aggregate-version
+  CAS.
+- **Operations** (`operation.reserve` .. `operation.expire_reviews`): the
+  durable execution state machine — reserve consumes a hash-bound pipeline
+  approval (status `approved` + matching subject hash, once), preflight binds
+  target/payload/policy/rules versions, manual handoff is single-winner and
+  guarded by a real `LatestPass` compliance check on the plain policy action
+  (`operation.action` column, migration 0020 — `action_key` embeds the intent
+  id), dispatch requires verified production capability, reconciliation
+  settles once with machine-stop evidence, review windows expire into
+  escalations.
+- **Outbound compliance** (`compliance.scan` / `approve` / `recheck`):
+  deterministic Tier-1 scanner (locale amount parsing, slot diffs, contact
+  patterns, archive limits) plus an optional Tier-2 model hook that can only
+  add review prompts. Scans persist their verdicts (`compliance_scan`,
+  migration 0019); approve only honors a decision that matches a persisted
+  server-side scan (decision + policy/rules versions) — a client-presented
+  verdict is never trusted. Artifacts travel as base64 `content_b64` on both
+  `scan` and `recheck`; nil-content artifacts are rejected (`ErrInvalidScan`).
+- **Evidence** (`evidence.publish` / `evidence.recover`): content-addressed
+  sha256 blob store under `<data>/evidence` with quarantine on digest
+  mismatch; evidence refs are what operations and reconciliations cite.
+- **Ownership** (`ownership.issue` .. `ownership.rollback`): per-resource
+  leases (tenant-scoped, epoch-based) with quarantine/drain/cutover verbs;
+  the GUI never touches a resource without a live lease.
+- **Ledger** (`ledger.ensure_pool` .. `ledger.payment_fact`): USD-minor
+  pools with reservation legs (currency/quota/token), CAS-versioned settles
+  that release under-spend, FX snapshots (fresh/cache/operator sources) and
+  append-only payment facts. Over-reservation is declined exactly once under
+  concurrency and the pool never overdraws.
+- **Pilot + reporting** (`pilot.import` / `pilot.labor` /
+  `business.report`): JSONL labor-event import with per-line byte
+  checkpoints (resume re-delivers from the last durable line, conflicts pause
+  at the conflict line) and business-rule quarantine (invalid rows are
+  skipped fail-visible, never abort the stream); the report reconciles
+  confirmed receipts per opportunity (economic net never double-counts
+  awarded-then-paid work), exact hourly rates require confirmed receipts and
+  single-currency sources, completeness counts distinct opportunities on both
+  sides, pending is bounded by the window end.
+
+Operator deployment notes: the daemon wires everything at startup
+(`wireCommercial`); the full method list and fail-closed behavior are covered
+by `TestCommercialMethodsFailClosedWithoutBackends`. The controlled
+deployment acceptance run (full chain, restart durability, wire fault
+matrix) and the defects it surfaced are documented in
+[docs/auto-business-v2.2.1-acceptance.md](docs/auto-business-v2.2.1-acceptance.md).

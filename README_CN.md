@@ -654,3 +654,56 @@ report 块保持固定 —— 操作员地址按设计裁定豁免审批，故�
 保存，P4 探针在下次刷新时按新配置重跑。rpc `SetConfigRoot` 现已在
 `cmd/factory-ai/main.go` 装配（此前仅测试可用 —— `source.rules.apply` 在
 线上同样不可用）。
+
+## 商业控制平面（V2.2.1）
+
+V2.2.1 商业层把 factory-ai 变成 auto-business 闭环的权威控制平面：访问
+策略、商业意图、生产关联、持久化运营、外发合规审批、证据、资源所有权、
+USD-minor 预算台账、试点工时导入与业务报表。在 M0-M4 方法集之上新增注册
+51 个 RPC 方法（共 91 个），每个方法在后端未装配时都 fail-closed
+（`-32000` 固定消息）—— daemon 主程序启动时全部装配。
+
+- **访问策略**（`policy.publish` / `policy.authorize` / `policy.purge`）：
+  本地发布流，乐观版本控制（`expected_previous`），合法模式
+  `disabled|manual|read|prepare|execute`，强制 evidence 引用 + 审阅元数据
+  + 过期时间。发布要求 `secure_delete=ON`（默认 DSN 已开启）。
+- **商业意图**（`commercial.bid` / `delivery` / `external_action` /
+  `transition` / `freeze` / `register_production`）：幂等键意图行；同键
+  不同输入是类型化冲突，意图独占 opportunity/milestone 槽位，已接受交付
+  不可变，freeze 需要 evidence + reason 并遵循 aggregate-version CAS。
+- **运营**（`operation.reserve` .. `operation.expire_reviews`）：持久化
+  执行状态机 —— reserve 消耗哈希绑定的流水线审批（状态 `approved` 且
+  subject hash 匹配，仅一次）；preflight 绑定 target/payload/policy/rules
+  版本；manual handoff 单赢家，由真实 `LatestPass` 合规检查守护（按纯
+  策略 action 查询，`operation.action` 列见迁移 0020 —— `action_key`
+  内嵌 intent id）；dispatch 要求已验证的生产能力；reconciliation 凭
+  machine-stop 证据一次性结算；审阅窗口到期进入升级。
+- **外发合规**（`compliance.scan` / `approve` / `recheck`）：确定性
+  Tier-1 扫描器（本地化金额解析、槽位差异、联系方式模式、归档限制）加
+  可选 Tier-2 模型钩子（只能新增 review 提示）。扫描结果持久化
+  （`compliance_scan`，迁移 0019）；approve 只承认与已持久化服务端扫描
+  匹配的决策（decision + policy/rules 版本一致）—— 客户端提交的裁决
+  永不被信任。artifacts 在 `scan` 与 `recheck` 上均以 base64
+  `content_b64` 传输；nil 内容 artifact 被拒绝（`ErrInvalidScan`）。
+- **证据**（`evidence.publish` / `evidence.recover`）：`<data>/evidence`
+  下按 sha256 寻址的 blob 存储，摘要不匹配即隔离；operations 与结算引用
+  的就是这些 evidence。
+- **所有权**（`ownership.issue` .. `ownership.rollback`）：按资源的租约
+  （租户隔离、epoch 递增），带隔离/排空/切换动词；GUI 没有有效租约不得
+  触碰资源。
+- **台账**（`ledger.ensure_pool` .. `ledger.payment_fact`）：USD-minor
+  资金池 + 预留腿（currency/quota/token），CAS 版本化结算并释放未用
+  额度，FX 快照（fresh/cache/operator 三种来源）与追加式支付事实。并发
+  下超额预留恰好拒绝一次，资金池永不过支。
+- **试点 + 报表**（`pilot.import` / `pilot.labor` / `business.report`）：
+  JSONL 工时事件导入带逐行字节 checkpoint（断点续传从最后持久行重放，
+  冲突在冲突行暂停），业务规则隔离（坏行 fail-visible 跳过，绝不中断
+  流）；报表按 opportunity 对账已确认回款（economic net 不重复计入
+  已授标又已收款的工作），精确时薪要求已确认回款且单一币种，完整度按
+  两侧去重 opportunity 计数，pending 以窗口末为界。
+
+运维部署要点：daemon 启动时装配全部后端（`wireCommercial`）；方法清单
+与 fail-closed 行为由 `TestCommercialMethodsFailClosedWithoutBackends`
+覆盖。受控部署验收（全链路、重启持久性、线上故障矩阵）及其发现并修复
+的缺陷见
+[docs/auto-business-v2.2.1-acceptance.md](docs/auto-business-v2.2.1-acceptance.md)。

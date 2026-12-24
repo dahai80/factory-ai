@@ -469,10 +469,10 @@ func (s *Service) executeRun(runID, projectID, stageID string, worker config.Wor
 			}
 		}
 	}
-	s.finishRun(runID, projectID, stageID, taskID, status, res)
 	if status == statusOK {
 		s.afterOKRun(runID, projectID, stageID, taskID, res)
 	}
+	s.finishRun(runID, projectID, stageID, taskID, status, res)
 }
 
 // runLocalEndpointProbe dispatches to the test seam when installed, else to
@@ -935,16 +935,17 @@ func (s *Service) runningRuns() (int, error) {
 	return n, err
 }
 
-// finishRun records the terminal state of one run: the runs row update and
-// its completion/failure event share one transaction (atomic row+event). The
-// event type follows the outcome: ok/capped -> run.completed, error ->
-// run.failed. Idempotent: the row's status is re-read inside the finish
-// transaction, so a second call on an already-terminal run (late goroutine,
-// panic-recover race) is a warn-logged no-op — the first terminal state, its
-// event, and its cost row are never rewritten. After the commit, the run's
-// cost accounting is recorded for every terminal status (ruling 7: one costs
-// row per run; zeros when nothing ran). The ok-only artifact write-back runs
-// after this via afterOKRun.
+// finishRun records the terminal state of one run: the runs row update,
+// completion/failure event, costs row, and stage_runs token accumulation share
+// one transaction. The event type follows the outcome: ok/capped ->
+// run.completed, error -> run.failed. Idempotent: the row's status is re-read
+// inside the finish transaction, so a second call on an already-terminal run
+// (late goroutine, panic-recover race) is a warn-logged no-op — the first
+// terminal state, event, and cost row are never rewritten. The external usage
+// fetch happens before the transaction; every terminal status records one cost
+// row, including zeros when nothing ran. The ok-only artifact write-back runs
+// before this via afterOKRun, so terminal readers see completed artifacts and
+// complete accounting together.
 func (s *Service) finishRun(runID, projectID, stageID, taskID, status string, res studioclient.RunResult) {
 	// Two runs of the same service can finish at the same moment (M3a W2
 	// concurrency contract). The finish transaction starts deferred and
@@ -979,6 +980,12 @@ func isBusyErr(err error) bool {
 }
 
 func (s *Service) finishRunOnce(runID, projectID, stageID, taskID, status string, res studioclient.RunResult, attempt int) (retryBusy bool) {
+	tokensIn, tokensOut := s.usageTotals(taskID)
+	costID, err := newID("cost-")
+	if err != nil {
+		log.Printf("dispatch: run %s: generate costs id (attempt %d): %v", runID, attempt, err)
+		return false
+	}
 	ts := time.Now().UTC().Format(time.RFC3339)
 	tx, err := s.st.DB().Begin()
 	if err != nil {
@@ -1026,22 +1033,36 @@ func (s *Service) finishRunOnce(runID, projectID, stageID, taskID, status string
 		log.Printf("dispatch: run %s: append %s event (attempt %d): %v", runID, eventType, attempt, err)
 		return isBusyErr(err)
 	}
+	if _, err := tx.Exec(
+		"INSERT INTO costs (id, project_id, stage, task_ref, tokens_in, tokens_out, est_cost, source) "+
+			"VALUES (?, ?, ?, ?, ?, ?, 0.0, ?)",
+		costID, projectID, stageID, taskID, tokensIn, tokensOut, costSource,
+	); err != nil {
+		_ = tx.Rollback()
+		log.Printf("dispatch: run %s: insert costs row (attempt %d): %v", runID, attempt, err)
+		return isBusyErr(err)
+	}
+	if _, err := tx.Exec(
+		"UPDATE stage_runs SET spent_tokens = spent_tokens + ? WHERE project_id = ? AND stage = ? AND finished_at IS NULL",
+		res.TokensSpent, projectID, stageID,
+	); err != nil {
+		_ = tx.Rollback()
+		log.Printf("dispatch: run %s: update stage_runs.spent_tokens (attempt %d): %v", runID, attempt, err)
+		return isBusyErr(err)
+	}
 	if err := tx.Commit(); err != nil {
 		log.Printf("dispatch: run %s: commit finish transaction (attempt %d): %v", runID, attempt, err)
 		return isBusyErr(err)
 	}
-	log.Printf("dispatch: run %s finished status=%s tokens=%d", runID, status, res.TokensSpent)
-	// Cost accounting is per-run, not per-ok-run: capped runs burned real
-	// tokens and error runs still get a row (zeros when nothing ran), so the
-	// costs table and stage_runs.spent_tokens stay honest for every outcome.
-	s.recordCosts(projectID, stageID, taskID, res)
+	log.Printf("dispatch: run %s finished status=%s tokens=%d tokens_in=%d tokens_out=%d",
+		runID, status, res.TokensSpent, tokensIn, tokensOut)
 	return
 }
 
-// afterOKRun is the post-run hook for ok runs only: artifact write-back.
-// Capped/error runs write no artifact files or rows (fail closed); their cost
-// accounting is recorded per-run in finishRun. The write-back is best-effort —
-// a failure is logged loudly and never rewrites the already-terminal run row.
+// afterOKRun is the pre-terminal hook for ok runs only: artifact write-back.
+// Capped/error runs write no artifact files or rows (fail closed). The
+// write-back is best-effort — a failure is logged loudly and does not change
+// the member result, but it finishes before the terminal status becomes visible.
 func (s *Service) afterOKRun(runID, projectID, stageID, taskID string, res studioclient.RunResult) {
 	stage, ok := s.stageByID(stageID)
 	if !ok {
@@ -1305,48 +1326,6 @@ func insertArtifactRow(tx *sql.Tx, evlog *events.Log, runID, projectID, stage, c
 		return fmt.Errorf("dispatch: append %s event: %w", eventArtifactRecorded, err)
 	}
 	return nil
-}
-
-// recordCosts records one run's accounting for every terminal status
-// (ok/capped/error, ruling 7's one-costs-row-per-run): one costs row with the
-// teams.run_usage token split (zeros when the usage fetch fails — accounting
-// is best-effort) and the stage_runs.spent_tokens accumulation on the open
-// stage_run of that stage, in one transaction.
-func (s *Service) recordCosts(projectID, stage, taskID string, res studioclient.RunResult) {
-	tokensIn, tokensOut := s.usageTotals(taskID)
-	id, err := newID("cost-")
-	if err != nil {
-		log.Printf("dispatch: generate costs id failed project=%s stage=%s: %v", projectID, stage, err)
-		return
-	}
-	tx, err := s.st.DB().Begin()
-	if err != nil {
-		log.Printf("dispatch: begin costs transaction project=%s stage=%s: %v", projectID, stage, err)
-		return
-	}
-	if _, err := tx.Exec(
-		"INSERT INTO costs (id, project_id, stage, task_ref, tokens_in, tokens_out, est_cost, source) "+
-			"VALUES (?, ?, ?, ?, ?, ?, 0.0, ?)",
-		id, projectID, stage, taskID, tokensIn, tokensOut, costSource,
-	); err != nil {
-		_ = tx.Rollback()
-		log.Printf("dispatch: insert costs row project=%s stage=%s: %v", projectID, stage, err)
-		return
-	}
-	if _, err := tx.Exec(
-		"UPDATE stage_runs SET spent_tokens = spent_tokens + ? WHERE project_id = ? AND stage = ? AND finished_at IS NULL",
-		res.TokensSpent, projectID, stage,
-	); err != nil {
-		_ = tx.Rollback()
-		log.Printf("dispatch: update stage_runs.spent_tokens project=%s stage=%s: %v", projectID, stage, err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		log.Printf("dispatch: commit costs row %s: %v", id, err)
-		return
-	}
-	log.Printf("dispatch: costs recorded project=%s stage=%s task=%s tokens_in=%d tokens_out=%d spent_total=%d",
-		projectID, stage, taskID, tokensIn, tokensOut, res.TokensSpent)
 }
 
 // usageTotals sums the prompt/completion token split for one task via

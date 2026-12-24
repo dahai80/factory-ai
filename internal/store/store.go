@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"fmt"
@@ -22,7 +23,15 @@ const busyTimeoutMs = 5000
 
 // Store wraps the control plane SQLite database handle.
 type Store struct {
-	db *sql.DB
+	db     *sql.DB
+	readDB *sql.DB
+	dbPath string
+}
+
+type WriteTx interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 // migration is one embedded forward-only schema step.
@@ -36,17 +45,31 @@ type migration struct {
 // foreign key enforcement, and a 5s busy timeout are applied per connection
 // through DSN pragmas so every pooled connection gets them, not just the first.
 func Open(path string) (*Store, error) {
-	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(%d)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)", path, busyTimeoutMs)
+	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(%d)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_txlock=immediate&_pragma=synchronous(FULL)&_pragma=secure_delete(1)", path, busyTimeoutMs)
 	db, err := sql.Open(driverName, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite db %s: %w", path, err)
 	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
 	if err := db.Ping(); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("ping sqlite db %s: %w", path, err)
 	}
-	log.Printf("store: opened db=%s journal_mode=wal foreign_keys=on busy_timeout=%d", path, busyTimeoutMs)
-	return &Store{db: db}, nil
+	readDSN := fmt.Sprintf("file:%s?_pragma=busy_timeout(%d)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=query_only(1)", path, busyTimeoutMs)
+	readDB, err := sql.Open(driverName, readDSN)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("open sqlite read pool %s: %w", path, err)
+	}
+	readDB.SetMaxOpenConns(8)
+	if err := readDB.Ping(); err != nil {
+		_ = readDB.Close()
+		_ = db.Close()
+		return nil, fmt.Errorf("ping sqlite read pool %s: %w", path, err)
+	}
+	log.Printf("store: opened db=%s journal_mode=wal foreign_keys=on busy_timeout=%d write_connections=1 read_connections=8 synchronous=full secure_delete=on", path, busyTimeoutMs)
+	return &Store{db: db, readDB: readDB, dbPath: path}, nil
 }
 
 // Migrate brings the database up to the latest embedded schema version.
@@ -188,10 +211,48 @@ func (s *Store) DB() *sql.DB {
 	return s.db
 }
 
+func (s *Store) WriteDB() *sql.DB {
+	return s.db
+}
+
+func (s *Store) ReadDB() *sql.DB {
+	return s.readDB
+}
+
+func (s *Store) path() string {
+	return s.dbPath
+}
+
+func (s *Store) WriteTx(ctx context.Context, fn func(WriteTx) error) (err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin immediate write transaction: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+	if err = fn(tx); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("commit immediate write transaction: %w", err)
+	}
+	return nil
+}
+
 // Close closes the underlying database handle.
 func (s *Store) Close() error {
-	if err := s.db.Close(); err != nil {
-		return fmt.Errorf("close store: %w", err)
+	var firstErr error
+	if err := s.readDB.Close(); err != nil {
+		firstErr = fmt.Errorf("close read pool: %w", err)
+	}
+	if err := s.db.Close(); err != nil && firstErr == nil {
+		firstErr = fmt.Errorf("close write pool: %w", err)
+	}
+	if firstErr != nil {
+		return firstErr
 	}
 	log.Printf("store: closed")
 	return nil
