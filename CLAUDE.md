@@ -394,6 +394,34 @@ commission slice and settles it into the commerce daemon's
   STAY LOCAL: pools/reserve/settle/FX/payment-facts have no upstream
   counterpart yet (documented in the settlement doc, not deleted).
 
+## P6 settlement cutover (mailbox read surface -> fusion-channel)
+
+P6 (issue #21 leg, upstream dahai80/fusion-channel#12, PR #13 v0.1.10) moves
+the sidecar's browse/ingest-by-uid IMAP plumbing onto the channel adapter's
+read-only surface (`EmailImapAdapter.list(limit)` headers + `fetch(uid)`
+full MIME, readonly BODY.PEEK, one stateless session per call):
+
+- `sidecar/channel-bridge/imap_source.py`: `build_browse_fetch`/
+  `build_read_fetch` (hand-rolled imaplib) DELETED; `list_email`/
+  `fetch_email` now run on `build_read_adapter(...)` (thin
+  `EmailImapAdapter` construction). Wire shapes unchanged (console sees no
+  difference): browse rows keep `uid` int, ISO-8601 date, 2000-char excerpt
+  (excerpt + date fallback come from a per-row `adapter.fetch`); a listed
+  uid whose fetch misses still lists (empty excerpt/date). main.py wraps
+  the now-async entries with `asyncio.run`.
+- The POLL leg is deliberately NOT cut over: `adapter.list` caps at 50
+  (newest window) and would permanently starve the oldest mail in a backlog
+  > 50 — the M2 bug the UID-cursor UNSEEN search fixes. Poll keeps its
+  cursor fetch via the adapter's `imap_fetch` extension point, so
+  SeenStore stays; `smtp_out.py` + `keychain.py` unchanged.
+- Cost note: browse costs one IMAP session per row (~21 logins for a
+  20-row page) — upstream has no batch surface; accepted for an
+  operator-facing page.
+- Fixed en route (pre-existing): sidecar tests hardcoded env-override
+  names predating the fold rule — `env_var_for_ref` is prefix + folded
+  FULL ref, so `factory-ai-*` refs double that segment; tests now derive
+  names via `env_var_for_ref`.
+
 ## Boundaries
 
 - Standalone repo — never import public fusion repos; no third-party

@@ -27,24 +27,35 @@ differential fuzz against an independent port of THIS repo's internal/compliance
 fg-ipc/fg-store/pyo3, v0.2.0-rc.19). Upstream acceptance comments posted on all
 of the above.
 
-Consumer cutovers still pending in this repo: P6 email sidecar -> channel
-(BLOCKED on upstream — see below), P7 cowork/gateway decouple (gated on P6
-per the plan; the factory-ai-local surface needs no change — the remaining
-P7 work lives in the console/gateway/cowork/flow repos).
+Consumer cutovers still pending in this repo: P7 cowork/gateway decouple
+(gated on P6, now unblocked — see below; the factory-ai-local surface needs
+no change — the remaining P7 work lives in the console/gateway/cowork/flow
+repos).
 
-## P6 — BLOCKED on upstream (2026-12-25)
+## P6 — DONE (2026-12-25, read surface; poll retained)
 
-The sidecar's IMAP polling leg is ready to retire, but fusion-channel today
-ships only `parse_inbound` + batch async `poll()` over UNSEEN — no
-read-only mailbox surface. factory-ai's M4a `source.browse`/`source.ingest`
-and the M4b feedback-snapshot flow require read-only `list(limit)`
-(newest-N headers, no `\Seen`/cursor mutation) and `fetch(uid)` (one
-message, arbitrary UID), which the adapter does not expose; a runnable
-consumption path (M4 bridge or documented embedding recipe) is also
-missing. Cutting over now would break shipped console features. Upstream
-request filed: dahai80/fusion-channel#12. The cutover proceeds when that
-surface lands: retire `imap_source.py` poll/list/fetch + SeenStore, keep
-`smtp_out.py` + `keychain.py`.
+fusion-channel shipped the read-side mailbox surface (dahai80/fusion-channel#12,
+PR #13, v0.1.10): `EmailImapAdapter.list(limit)` (newest-N headers, readonly
+BODY.PEEK[HEADER]) and `fetch(uid)` (full MIME, readonly BODY.PEEK[]), one
+stateless readonly session per call. The sidecar's browse/ingest-by-uid legs
+(M4a `list_email`/`fetch_email`) now run entirely on that surface — the local
+imaplib plumbing (`build_browse_fetch`/`build_read_fetch`) is deleted; wire
+shapes are unchanged (uid int, ISO date, 2000-char excerpt; full payload on
+fetch). One session per fetch call is the upstream design (no batch surface);
+a 20-row browse costs ~21 logins — accepted for an operator-facing page.
+
+The POLL leg is deliberately NOT cut over: `adapter.list` caps at 50 (newest
+window), so a backlog larger than 50 would permanently starve the oldest
+mail — exactly the M2 bug the UID-cursor UNSEEN search was built to fix, and
+the upstream read surface has no equivalent. Poll keeps its UID-cursor fetch
+closure injected through the adapter's documented `imap_fetch` extension
+point, so SeenStore (uid cursor + seen dedup) stays sidecar-side too.
+`smtp_out.py` + `keychain.py` stay as before (unchanged scope).
+
+Also fixed en route (pre-existing failures, unrelated to the cutover): the
+sidecar tests hardcoded env-override names that predate the fold rule —
+`env_var_for_ref` is prefix + folded FULL ref, so a `factory-ai-*` ref
+doubles that segment; tests now derive the name via `env_var_for_ref`.
 
 ## P3 — DONE (2026-12-25)
 
@@ -133,4 +144,4 @@ list below.
 | compliance tables (migration 0019, dormant) | guard-side retention confirmed, operator data migration |
 | ledger non-commission verbs | upstream pool/settle/FX/payment-facts surface exists |
 | ownership tables (migration 0014, dormant) | operator data migration to identity completes |
-| embedded email sidecar | P6 cutover: fusion-channel read surface (dahai80/fusion-channel#12) |
+| embedded email sidecar (poll leg + smtp/keychain) | upstream batch-fetch surface + poll consumption path (dahai80/fusion-channel#12 follow-up) |

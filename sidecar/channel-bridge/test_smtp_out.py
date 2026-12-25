@@ -4,6 +4,7 @@ from email.parser import BytesParser
 
 import pytest
 
+import keychain
 import smtp_out
 
 
@@ -43,7 +44,7 @@ def fake_smtp(monkeypatch):
 
 @pytest.fixture
 def params(monkeypatch):
-    monkeypatch.setenv("FUSION_FACTORY_AI_SMTP", "test-password")
+    monkeypatch.setenv(keychain.env_var_for_ref("factory-ai-smtp"), "test-password")
     return {
         "host": "smtp.example.com",
         "port": 587,
@@ -95,7 +96,7 @@ def test_send_email_failure_raises(params, fake_smtp, monkeypatch):
 
 
 def test_send_email_requires_credential(params, monkeypatch):
-    monkeypatch.delenv("FUSION_FACTORY_AI_SMTP", raising=False)
+    monkeypatch.delenv(keychain.env_var_for_ref("factory-ai-smtp"), raising=False)
     with pytest.raises(KeyError):
         smtp_out.send_email(params, "cust@example.com", "s", "b")
 
