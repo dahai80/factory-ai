@@ -36,7 +36,7 @@ type CommercialBackends struct {
 	Operations *operations.Service
 	Compliance *compliance.Service
 	Evidence   *evidence.Store
-	Ownership  *ownership.Service
+	Ownership  *ownership.Client
 	Ledger     *ledger.Ledger
 	Pilot      *pilot.Service
 	Business   *report.BusinessService
@@ -51,7 +51,7 @@ var (
 	errNoOperations = &rpcError{codeServer, "operations service not initialized"}
 	errNoCompliance = &rpcError{codeServer, "compliance service not initialized"}
 	errNoEvidence   = &rpcError{codeServer, "evidence store not initialized"}
-	errNoOwnership  = &rpcError{codeServer, "ownership service not initialized"}
+	errNoOwnership  = &rpcError{codeServer, "ownership backend not initialized (fusion-identity client absent: set FUSION_IDENTITY_SERVICE_TOKEN)"}
 	errNoLedger     = &rpcError{codeServer, "ledger service not initialized"}
 	errNoPilot      = &rpcError{codeServer, "pilot service not initialized"}
 	errNoBusiness   = &rpcError{codeServer, "business report service not initialized"}
@@ -587,208 +587,48 @@ func (s *Service) evidenceRecover(params json.RawMessage) (any, error) {
 	return b.Evidence.Recover(ctx, now)
 }
 
-// --- ownership.* ---
+// --- ownership.* (P5 settlement: fusion-identity adapter, issue #137) ---
 
-func (s *Service) ownershipIssue(params json.RawMessage) (any, error) {
+// ownershipDeclare fronts the identity daemon's POST /v1/ownership/declare:
+// a monotonic epoch floor per resource ref. An epoch regression is the typed
+// epoch_below_floor failure surfaced with its persisted floor, never a
+// silent overwrite.
+func (s *Service) ownershipDeclare(params json.RawMessage) (any, error) {
 	b := s.backends
 	if b.Ownership == nil {
 		return nil, errNoOwnership
 	}
-	var p ownership.IssueRequest
+	var p ownership.DeclareRequest
 	if err := decodeParams(params, &p); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	return b.Ownership.Issue(ctx, p)
+	return b.Ownership.Declare(ctx, p)
 }
 
-func (s *Service) ownershipRenew(params json.RawMessage) (any, error) {
-	b := s.backends
-	if b.Ownership == nil {
-		return nil, errNoOwnership
-	}
-	var p ownership.RenewRequest
-	if err := decodeParams(params, &p); err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	return b.Ownership.Renew(ctx, p)
-}
-
-func (s *Service) ownershipRevoke(params json.RawMessage) (any, error) {
-	b := s.backends
-	if b.Ownership == nil {
-		return nil, errNoOwnership
-	}
-	var p ownership.RevokeRequest
-	if err := decodeParams(params, &p); err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := b.Ownership.Revoke(ctx, p); err != nil {
-		return nil, err
-	}
-	return map[string]bool{"revoked": true}, nil
-}
-
-func (s *Service) ownershipQuarantine(params json.RawMessage) (any, error) {
-	b := s.backends
-	if b.Ownership == nil {
-		return nil, errNoOwnership
-	}
-	var p ownership.QuarantineRequest
-	if err := decodeParams(params, &p); err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := b.Ownership.Quarantine(ctx, p); err != nil {
-		return nil, err
-	}
-	return map[string]bool{"quarantined": true}, nil
-}
-
-func (s *Service) ownershipReset(params json.RawMessage) (any, error) {
-	b := s.backends
-	if b.Ownership == nil {
-		return nil, errNoOwnership
-	}
-	var p ownership.ResetRequest
-	if err := decodeParams(params, &p); err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := b.Ownership.Reset(ctx, p); err != nil {
-		return nil, err
-	}
-	return map[string]bool{"reset": true}, nil
-}
-
-func (s *Service) ownershipBeginDrain(params json.RawMessage) (any, error) {
-	b := s.backends
-	if b.Ownership == nil {
-		return nil, errNoOwnership
-	}
-	var p ownership.DrainRequest
-	if err := decodeParams(params, &p); err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := b.Ownership.BeginDrain(ctx, p); err != nil {
-		return nil, err
-	}
-	return map[string]bool{"draining": true}, nil
-}
-
-func (s *Service) ownershipAuthorize(params json.RawMessage) (any, error) {
-	b := s.backends
-	if b.Ownership == nil {
-		return nil, errNoOwnership
-	}
-	var p ownership.AuthorizeRequest
-	if err := decodeParams(params, &p); err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := b.Ownership.Authorize(ctx, p); err != nil {
-		return nil, err
-	}
-	return map[string]bool{"authorized": true}, nil
-}
-
+// ownershipGet fronts the identity daemon's GET /v1/ownership/get. A missing
+// resource is the STRUCTURED ownership_missing state returned as a normal
+// result (declared:false, floor carried) — never a -32000 transport error.
+// This fixes the recorded red-team defect where ownership.get on an
+// undeclared resource surfaced as a daemon failure.
 func (s *Service) ownershipGet(params json.RawMessage) (any, error) {
 	b := s.backends
 	if b.Ownership == nil {
 		return nil, errNoOwnership
 	}
 	var p struct {
-		TenantID     string `json:"tenant_id"`
-		ResourceType string `json:"resource_type"`
-		ResourceKey  string `json:"resource_key"`
+		ResourceRef string `json:"resource_ref"`
 	}
 	if err := decodeParams(params, &p); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	return b.Ownership.Get(ctx, p.TenantID, p.ResourceType, p.ResourceKey)
-}
-
-func (s *Service) ownershipCutoverStep(params json.RawMessage) (any, error) {
-	b := s.backends
-	if b.Ownership == nil {
-		return nil, errNoOwnership
-	}
-	var p struct {
-		Request ownership.CutoverRequest `json:"request"`
-		Step    string                   `json:"step"`
-	}
-	if err := decodeParams(params, &p); err != nil {
-		return nil, err
+	if p.ResourceRef == "" {
+		return nil, invalidParam("ownership.get: resource_ref must not be empty")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := b.Ownership.RecordStep(ctx, p.Request, p.Step); err != nil {
-		return nil, err
-	}
-	return map[string]bool{"recorded": true}, nil
-}
-
-func (s *Service) ownershipCutoverComplete(params json.RawMessage) (any, error) {
-	b := s.backends
-	if b.Ownership == nil {
-		return nil, errNoOwnership
-	}
-	var p ownership.CutoverRequest
-	if err := decodeParams(params, &p); err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	return b.Ownership.CompleteCutover(ctx, p)
-}
-
-func (s *Service) ownershipCutoverCompare(params json.RawMessage) (any, error) {
-	b := s.backends
-	if b.Ownership == nil {
-		return nil, errNoOwnership
-	}
-	var p struct {
-		Request  ownership.CutoverRequest `json:"request"`
-		Snapshot ownership.Snapshot       `json:"snapshot"`
-	}
-	if err := decodeParams(params, &p); err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := b.Ownership.CompareShadow(ctx, p.Request, p.Snapshot); err != nil {
-		return nil, err
-	}
-	return map[string]bool{"matched": true}, nil
-}
-
-func (s *Service) ownershipRollback(params json.RawMessage) (any, error) {
-	b := s.backends
-	if b.Ownership == nil {
-		return nil, errNoOwnership
-	}
-	var p ownership.RollbackRequest
-	if err := decodeParams(params, &p); err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := b.Ownership.Rollback(ctx, p); err != nil {
-		return nil, err
-	}
-	return map[string]bool{"rolled_back": true}, nil
+	return b.Ownership.Get(ctx, p.ResourceRef)
 }
 
 // --- ledger.* ---

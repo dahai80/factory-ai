@@ -30,8 +30,22 @@ of the above.
 Consumer cutovers still pending in this repo: P2 internal/compliance ->
 guard scan API (guard daemon UDS, fg-pyo3 for the Python side), P3
 approvals -> harness gates adapter (now unblocked by #477/#479),
-P4 ledger -> commerce, P5 ownership -> identity, P6 email sidecar ->
-channel, P7 cowork/gateway decouple.
+P4 ledger -> commerce, P6 email sidecar -> channel, P7 cowork/gateway
+decouple.
+
+## P5 — DONE (2026-12-25)
+
+`internal/ownership` rewritten as the thin fusion-identity client
+(dahai80/fusion-identity#137): `Declare` (monotonic epoch floor; identity
+409 `epoch_below_floor` types to `*EpochBelowFloorError` with the persisted
+floor) + `Get` (structured `ownership_missing` as a normal result — the
+502/-32000-on-missing red-team defect is fixed). RPC retires to
+`ownership.declare` + `ownership.get`; the eleven lease-lifecycle verbs are
+unregistered (`-32601`). Wiring is env-based: `FUSION_IDENTITY_URL` (default
+`http://127.0.0.1:11470`) + `FUSION_IDENTITY_SERVICE_TOKEN`, nil backend
+fail-closed without the token. The local ownership tables (migration 0014)
+are dormant (no reads/writes); DROP is gated on the operator data migration
+to identity.
 
 ## Pending deletions (gated)
 
@@ -41,5 +55,5 @@ channel, P7 cowork/gateway decouple.
 | `internal/compliance/*` | P2 cutover: fusion-guard scan API |
 | `internal/approvals/*` | P3 cutover: harness gates (adapter remains) |
 | `internal/ledger/*` | P4 cutover: commerce commission/ledger API |
-| ownership tables + RPC | P5 cutover: fusion-identity ownership (fixes 502-on-missing defect) |
+| ownership tables (migration 0014, dormant) | operator data migration to identity completes |
 | embedded email sidecar | P6 cutover: fusion-channel ingest |

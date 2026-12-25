@@ -299,6 +299,9 @@ func wireReport(ctx context.Context, cfg *config.Config, configRoot, dataDir str
 // compliance, evidence, ownership, ledger, pilot import, and business
 // reporting. Every method fails closed until this runs; a construction
 // failure is fatal because the commercial surface is the daemon's contract.
+// Ownership (P5 settlement) is the fusion-identity client: FUSION_IDENTITY_URL
+// (default http://127.0.0.1:11470) + FUSION_IDENTITY_SERVICE_TOKEN; without a
+// token the backend stays nil and the ownership RPCs fail closed.
 func wireCommercial(ctx context.Context, st *store.Store, configRoot, dataDir string, svc *rpc.Service) {
 	policies := accesspolicy.New(st)
 	comm := commercial.New(st, policies)
@@ -309,7 +312,17 @@ func wireCommercial(ctx context.Context, st *store.Store, configRoot, dataDir st
 	}
 	comp := compliance.NewService(st, compScanner)
 	ev := evidence.New(filepath.Join(dataDir, "evidence"), st)
-	own := ownership.New(st)
+	var own *ownership.Client
+	identityURL := os.Getenv("FUSION_IDENTITY_URL")
+	if identityURL == "" {
+		identityURL = "http://127.0.0.1:11470"
+	}
+	if token := os.Getenv("FUSION_IDENTITY_SERVICE_TOKEN"); token != "" {
+		own = ownership.NewClient(identityURL, token)
+		log.Printf("factory-ai: ownership settled to fusion-identity url=%s", identityURL)
+	} else {
+		log.Printf("factory-ai: ownership backend absent: FUSION_IDENTITY_SERVICE_TOKEN not set (ownership RPCs fail closed)")
+	}
 	// Operations preflight compares the latest compliance pass atomically
 	// (contract 05); the guard is the compliance service itself.
 	ops := operations.New(st, comm, prod, comp)

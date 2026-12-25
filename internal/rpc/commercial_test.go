@@ -20,7 +20,9 @@ import (
 )
 
 // wireCommercialBackends builds and registers the full V2.2.1 backend set
-// against the fixture's store.
+// against the fixture's store. Ownership (P5) stays nil here — the
+// fail-closed path; ownership client tests register their own backend via
+// wireOwnershipClient.
 func (f *fixture) wireCommercialBackends() {
 	f.t.Helper()
 	policies := accesspolicy.New(f.st)
@@ -33,14 +35,22 @@ func (f *fixture) wireCommercialBackends() {
 	comp := compliance.NewService(f.st, compScanner)
 	ev := evidence.New(filepath.Join(f.root, "evidence"), f.st)
 	ops := operations.New(f.st, comm, prod, comp)
-	own := ownership.New(f.st)
 	led := ledger.New(f.st)
 	pil := pilot.New(f.st)
 	biz := report.NewBusiness(f.st)
 	f.svc.SetCommercialBackends(CommercialBackends{
 		Policies: policies, Commercial: comm, Production: prod, Operations: ops,
 		Compliance: comp, Evidence: ev,
-		Ownership: own, Ledger: led, Pilot: pil, Business: biz,
+		Ledger: led, Pilot: pil, Business: biz,
+	})
+}
+
+// wireOwnershipClient registers the P5 ownership backend as a fusion-identity
+// client pointed at the given stub server URL.
+func (f *fixture) wireOwnershipClient(baseURL string) {
+	f.t.Helper()
+	f.svc.SetCommercialBackends(CommercialBackends{
+		Ownership: ownership.NewClient(baseURL, "svc-token"),
 	})
 }
 
@@ -60,10 +70,7 @@ func TestCommercialMethodsFailClosedWithoutBackends(t *testing.T) {
 		"operation.begin_manual_handoff", "operation.reconcile", "operation.expire_reviews",
 		"compliance.scan", "compliance.approve", "compliance.recheck",
 		"evidence.publish", "evidence.recover",
-		"ownership.issue", "ownership.renew", "ownership.revoke", "ownership.quarantine",
-		"ownership.reset", "ownership.begin_drain", "ownership.authorize", "ownership.get",
-		"ownership.cutover_step", "ownership.cutover_complete", "ownership.cutover_compare",
-		"ownership.rollback",
+		"ownership.declare", "ownership.get",
 		"ledger.ensure_pool", "ledger.reserve", "ledger.available", "ledger.settle",
 		"ledger.release", "ledger.fx_record", "ledger.fx_resolve", "ledger.payment_fact",
 		"pilot.import", "pilot.labor", "business.report",
@@ -133,26 +140,12 @@ func TestPolicyPublishAuthorizeAndCommercialConflict(t *testing.T) {
 	}
 }
 
-// Same-tenant enforcement: ownership resources are tenant-scoped; a lookup
-// from another tenant is a typed not-found, and ledger pools charge only
-// the charging tenant.
+// Ledger pools charge only the charging tenant (the ownership tenant-scoping
+// leg retired with the P5 cutover — scoping now lives in fusion-identity).
 func TestTenantScopingAcrossCommercialSurfaces(t *testing.T) {
 	f := newFixture(t)
 	f.wireCommercialBackends()
 	ctx := context.Background()
-	// Ownership: issue for t1, get from t2 fails visible.
-	if _, err := f.svc.ownershipIssue(mustJSON(t, map[string]any{
-		"tenant_id": "t1", "resource_type": "account", "resource_key": "acc-1",
-		"owner": "op", "publisher": "legacy", "epoch": 1, "lease_seconds": 90,
-		"now": time.Now().UTC().Format(time.RFC3339),
-	})); err != nil {
-		t.Fatalf("issue: %v", err)
-	}
-	if _, err := f.svc.ownershipGet(mustJSON(t, map[string]any{
-		"tenant_id": "t2", "resource_type": "account", "resource_key": "acc-1",
-	})); err == nil {
-		t.Fatal("cross-tenant ownership.get must fail")
-	}
 	// Ledger: t1 reserves, t2 still sees the full limit.
 	led := ledger.New(f.st)
 	if err := led.EnsurePool(ctx, ledger.PoolRef{Kind: "acquisition", Asset: "usd", PeriodID: "2026-12", LimitUSDMinor: 100000}, time.Now()); err != nil {

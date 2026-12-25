@@ -688,9 +688,17 @@ USD-minor 预算台账、试点工时导入与业务报表。在 M0-M4 方法集
 - **证据**（`evidence.publish` / `evidence.recover`）：`<data>/evidence`
   下按 sha256 寻址的 blob 存储，摘要不匹配即隔离；operations 与结算引用
   的就是这些 evidence。
-- **所有权**（`ownership.issue` .. `ownership.rollback`）：按资源的租约
-  （租户隔离、epoch 递增），带隔离/排空/切换动词；GUI 没有有效租约不得
-  触碰资源。
+- **所有权**（`ownership.declare` / `ownership.get`，P5 结算切换）：fusion-identity
+  所有权权威（`/v1/ownership/declare` + `/v1/ownership/get`）之上的薄适配层。
+  `declare` 执行单调 epoch 下限校验（回退即类型化 `epoch_below_floor` 失败并
+  携带持久化 floor）；`get` 返回声明或结构化 `ownership_missing` 状态 ——
+  绝不以 `-32000` 传输错误表达"未声明"（修复红队审计记录的缺陷：未声明
+  资源曾表现为守护进程错误）。本地租约生命周期（`issue`/`renew`/`revoke`/
+  `quarantine`/`reset`/`begin_drain`/`authorize`/`cutover_*`/`rollback`）随
+  切换退役 —— 这些动词现为 `-32601`。接线：`FUSION_IDENTITY_URL`（默认
+  `http://127.0.0.1:11470`）+ `FUSION_IDENTITY_SERVICE_TOKEN`；无 token 时
+  ownership RPC 全部 fail-closed。本地休眠表（migration 0014）不再读写；
+  数据迁移到 identity 为操作员步骤。
 - **台账**（`ledger.ensure_pool` .. `ledger.payment_fact`）：USD-minor
   资金池 + 预留腿（currency/quota/token），CAS 版本化结算并释放未用
   额度，FX 快照（fresh/cache/operator 三种来源）与追加式支付事实。并发

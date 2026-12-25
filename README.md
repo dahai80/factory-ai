@@ -785,9 +785,21 @@ message) until its backend is wired — the daemon main wires all of them.
 - **Evidence** (`evidence.publish` / `evidence.recover`): content-addressed
   sha256 blob store under `<data>/evidence` with quarantine on digest
   mismatch; evidence refs are what operations and reconciliations cite.
-- **Ownership** (`ownership.issue` .. `ownership.rollback`): per-resource
-  leases (tenant-scoped, epoch-based) with quarantine/drain/cutover verbs;
-  the GUI never touches a resource without a live lease.
+- **Ownership** (`ownership.declare` / `ownership.get`, P5 settlement):
+  a thin adapter over the fusion-identity ownership authority
+  (`/v1/ownership/declare` + `/v1/ownership/get`). `declare` enforces the
+  monotonic epoch floor (an regression is the typed `epoch_below_floor`
+  failure carrying the persisted floor); `get` returns the declaration or
+  the STRUCTURED `ownership_missing` state as a normal result — never a
+  `-32000` transport error (this fixes the recorded red-team defect where an
+  undeclared resource surfaced as a daemon failure). The local lease
+  lifecycle (`issue`/`renew`/`revoke`/`quarantine`/`reset`/`begin_drain`/
+  `authorize`/`cutover_*`/`rollback`) retired with the cutover — those verbs
+  are `-32601` now. Wiring: `FUSION_IDENTITY_URL` (default
+  `http://127.0.0.1:11470`) + `FUSION_IDENTITY_SERVICE_TOKEN`; without a
+  token the ownership RPCs fail closed. The dormant local tables (migration
+  0014) are no longer read or written; data migration to identity is an
+  operator step.
 - **Ledger** (`ledger.ensure_pool` .. `ledger.payment_fact`): USD-minor
   pools with reservation legs (currency/quota/token), CAS-versioned settles
   that release under-spend, FX snapshots (fresh/cache/operator sources) and
