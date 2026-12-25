@@ -14,6 +14,9 @@
 //     primary key is an application-generated ref (schema comment: "ids are
 //     set by application code"); it rides in event payloads and list output,
 //     while the rowid is the stable integer handle.
+//
+// Deprecated: approval authority moves to fusion-harness gates CAS
+// (dahai80/fusion-harness#474). Shrink to an adapter at P3 cutover.
 package approvals
 
 import (

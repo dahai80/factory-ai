@@ -64,6 +64,8 @@ type CommissionQuoteBinding struct {
 // BindCommissionQuote computes the tiered commission bound to the quote
 // inputs. Tier bands apply marginally across the cumulative boundary;
 // a verified minimum fee floors the result.
+// Deprecated: commission authority moves to fusion-commerce (dahai80/fusion-commerce#19).
+// Delete at P4 cutover per architecture/fusion-factory-platform-settlement-2026-12-25.md section 4.
 func BindCommissionQuote(in CommissionQuoteInput) (CommissionQuoteBinding, error) {
 	binding := CommissionQuoteBinding{
 		TenantID:        in.TenantID,

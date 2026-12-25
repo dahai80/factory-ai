@@ -4,6 +4,8 @@
 // publication, parent-directory fsync, then the DB reference. Any step
 // failure never advances a cursor. Recovery only removes unreferenced,
 // unheld orphans beyond the grace period and completes interrupted purges.
+// Deprecated: evidence journal authority moves to fusion-evidence
+// (dahai80/fusion-evidence#1). Delete at P1 cutover.
 package evidence
 
 import (
