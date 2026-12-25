@@ -40,7 +40,10 @@ Historical plan/spec docs above keep their original `bizplane` filenames; they l
 | `internal/lead` | Lead intake: `(source, external_ref)` dedup, policy snapshot, artifact writes, event |
 | `internal/sm` | State machine over declared stages (S0..S5 linear in M0); overlays + terminals |
 | `internal/gates` | Deterministic gate evaluator `G0/G1/G1b/G2/G3/G4/G5a/G5b` |
-| `internal/approvals` | Hash-bound approval request/decide/list; `LatestApprovedPrice(projectID, action)` reads the G1 quote price (M3a) |
+| `internal/approvals` | Hash-bound approval request/decide/list (P3 adapter: harness gates CAS is the decide authority); `LatestApprovedPrice(projectID, action)` reads the G1 quote price (M3a) |
+| `internal/harness` | fusion-harness gates CAS client (P3): `gates.create/query/decide` UDS JSON-RPC, one-time CAS token, `IsGateError`; `testdaemon/` is the stub harness for tests |
+| `internal/compliance` | fusion-guard compliance client (P2): `Scan/Approve/Recheck/LatestPass` over `guard.compliance.*`; `testguard/` is the stub guard for tests |
+| `internal/commerce` | fusion-commerce commission client (P4): `Quote/Bind` over `/v1/commission/quote|bind`, tenant via `X-Fusion-Tenant` header |
 | `internal/studioclient` | agent-studio run client: newline-framed JSON-RPC over UDS (`--studio-sock`, default `/tmp/fusion-studio.sock`), auth bootstrap (loopback keychain key `factory-ai-m1`), cached JWT with re-login on 401, `teams.register`/`teams.add_task`/`teams.run_member`/`teams.run_usage` with caller-chosen deadlines |
 | `internal/dispatch` | Async run execution: `run.dispatch` → `runs` row + goroutine (panic recovery, 30 min deadline) → `teams.run_member` → artifact write-back to `ai-XXXX/docs/` + `costs` row on every terminal run; clients poll `run.list` |
 | `internal/outbound` | Outbound drafts: RFC-5322 email rendering to `<data>/drafts/*.eml`, delivery rows (`sent_at` NULL), acceptance recording — draft-only, no SMTP dialing from this package |
@@ -59,7 +62,7 @@ Historical plan/spec docs above keep their original `bizplane` filenames; they l
 go build ./...                                   # compile
 go build -o bin/factory-ai ./cmd/factory-ai   # produce the binary
 go vet ./...                                     # static checks
-go test ./... -count=1                           # tests (350 across 19 packages)
+go test ./... -count=1                           # tests (541 across 32 packages)
 gofmt -l .                                       # format check (tabs; gofmt wins)
 ./scripts/start.sh start|stop|status|restart     # service lifecycle
 ```
