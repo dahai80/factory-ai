@@ -299,6 +299,38 @@ ownership domain and settles it into the identity daemon's
   or writes them; dropping them is gated on the operator data migration to
   identity (tracked in `docs/migration/platform-settlement.md`).
 
+## P2 settlement cutover (compliance -> fusion-guard)
+
+P2 (issue #21 leg, upstream dahai80/fusion-guard#62) retires the local
+scanner/rules engine and settles compliance into the guard daemon's
+`guard.compliance.scan/approve/recheck/latest_pass` UDS surface:
+
+- `internal/compliance` keeps types.go (Slot/Verdict/ScanRequest/Approval/
+  RecheckRequest/ArtifactInput, errors, decisions, `Guard` interface) and
+  adds a UDS JSON-RPC `Client` (newline-framed, one round trip per conn,
+  deadline via ctx). DELETED: review.go (Service), scan.go, patterns.go,
+  artifacts.go, rules_v1.json, the local scanner test suite — the guard
+  ships the identical rules_v1 and persists verdicts guard-side.
+- Client methods: `Scan`/`Recheck` (artifacts base64 `content_b64` on the
+  wire), `Approve` (guard validates against the persisted scan), and
+  `LatestPass` (implements `Guard` for operations preflight). Guard error
+  vocabulary: `-32012` ComplianceDenied maps chained to `ErrNoValidPass`,
+  `-32001` unauthorized, `-32602` invalid params; the wire message is
+  intentionally generic (detail lives in guard logs only).
+- Wire shapes are field-for-field the pre-cutover compliance.* RPC contract
+  — the rpc handlers and console clients see no change.
+- Wiring (main.go): `FUSION_GUARD_SOCK` (default `/tmp/fusion-guard.sock`);
+  the backend wires only when the socket EXISTS at startup (peercred auth,
+  no token), otherwise nil — and a nil `*compliance.Client` is converted to
+  a true nil `compliance.Guard` interface before `operations.New` so every
+  `!= nil` fail-closed check stays honest.
+- `internal/compliance/testguard` is the stub guard UDS daemon used by tests
+  (deterministic rules-light scanner: `password` blocks, `unlimited
+  revisions`/slot mismatch reviews, sha256 payload hash; sockets live under
+  `/tmp` — macOS 104-char sun_path cap overflows per-test temp dirs).
+- The local `compliance_scan`/`compliance_approval` tables (migration 0019)
+  are dormant (no reads/writes); the guard owns persistence now.
+
 ## P4 settlement cutover (commission -> fusion-commerce)
 
 P4 (issue #21 leg, upstream dahai80/fusion-commerce#19) retires the local

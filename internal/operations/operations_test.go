@@ -12,6 +12,7 @@ import (
 	"github.com/dahai80/factory-ai/internal/approvals"
 	"github.com/dahai80/factory-ai/internal/commercial"
 	"github.com/dahai80/factory-ai/internal/compliance"
+	"github.com/dahai80/factory-ai/internal/compliance/testguard"
 	"github.com/dahai80/factory-ai/internal/events"
 	"github.com/dahai80/factory-ai/internal/production"
 	"github.com/dahai80/factory-ai/internal/store"
@@ -856,11 +857,12 @@ func TestManualHandoffHonorsRealComplianceApproval(t *testing.T) {
 	evlog := events.New(st.DB())
 	appr := approvals.New(st, evlog)
 	comm := commercial.New(st, nil)
-	sc, err := compliance.NewScanner("")
+	guardStub, err := testguard.Start(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	comp := compliance.NewService(st, sc)
+	t.Cleanup(guardStub.Close)
+	comp := compliance.NewClient(guardStub.SockPath)
 	svc := New(st, comm, production.New(st), comp)
 
 	action := "bid.submit"

@@ -11,6 +11,7 @@ import (
 	"github.com/dahai80/factory-ai/internal/commerce"
 	"github.com/dahai80/factory-ai/internal/commercial"
 	"github.com/dahai80/factory-ai/internal/compliance"
+	"github.com/dahai80/factory-ai/internal/compliance/testguard"
 	"github.com/dahai80/factory-ai/internal/evidence"
 	"github.com/dahai80/factory-ai/internal/ledger"
 	"github.com/dahai80/factory-ai/internal/operations"
@@ -29,11 +30,12 @@ func (f *fixture) wireCommercialBackends() {
 	policies := accesspolicy.New(f.st)
 	comm := commercial.New(f.st, policies)
 	prod := production.New(f.st)
-	compScanner, err := compliance.NewScanner("")
+	guardStub, err := testguard.Start(f.t.TempDir())
 	if err != nil {
-		f.t.Fatalf("scanner: %v", err)
+		f.t.Fatalf("guard stub: %v", err)
 	}
-	comp := compliance.NewService(f.st, compScanner)
+	f.t.Cleanup(guardStub.Close)
+	comp := compliance.NewClient(guardStub.SockPath)
 	ev := evidence.New(filepath.Join(f.root, "evidence"), f.st)
 	ops := operations.New(f.st, comm, prod, comp)
 	led := ledger.New(f.st)
