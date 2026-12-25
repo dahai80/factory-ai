@@ -699,6 +699,17 @@ USD-minor 预算台账、试点工时导入与业务报表。在 M0-M4 方法集
   `http://127.0.0.1:11470`）+ `FUSION_IDENTITY_SERVICE_TOKEN`；无 token 时
   ownership RPC 全部 fail-closed。本地休眠表（migration 0014）不再读写；
   数据迁移到 identity 为操作员步骤。
+- **佣金**（`commission.quote` / `commission.bind`，P4 结算切换）：fusion-commerce
+  佣金权威（`POST /v1/commission/quote` + `/v1/commission/bind`）之上的薄适配层。
+  本地 `BindCommissionQuote` 阶梯计算随切换退役 —— 上游 `(tenant, client_ref)`
+  绑定行及其审计流即台账记录；`bind` 按 `(tenant, client_ref)` 幂等（重放返回
+  已存行）。租户经 `X-Fusion-Tenant` 头传递，绝不入 body。接线：
+  `FUSION_COMMERCE_URL`（默认 `http://127.0.0.1:11512`）+ `FUSION_COMMERCE_TOKEN`；
+  无 token 时 commission RPC 全部 fail-closed。注意：上游目前仅以 identity JWT
+  守卫佣金路由（`internalAuth` service-token 模式尚未应用于该处 —— 已在
+  dahai80/fusion-commerce 提 issue 跟踪）；落地前实际调用会以类型化错误透出
+  上游 401。其余台账动词（`ledger.ensure_pool` .. `ledger.payment_fact`）保持
+  本地：资金池/预留/结算/FX/支付事实暂无上游对应物。
 - **台账**（`ledger.ensure_pool` .. `ledger.payment_fact`）：USD-minor
   资金池 + 预留腿（currency/quota/token），CAS 版本化结算并释放未用
   额度，FX 快照（fresh/cache/operator 三种来源）与追加式支付事实。并发

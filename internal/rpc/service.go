@@ -219,6 +219,8 @@ func New(
 		"evidence.recover":               s.evidenceRecover,
 		"ownership.declare":              s.ownershipDeclare,
 		"ownership.get":                  s.ownershipGet,
+		"commission.quote":               s.commissionQuote,
+		"commission.bind":                s.commissionBind,
 		"ledger.ensure_pool":             s.ledgerEnsurePool,
 		"ledger.reserve":                 s.ledgerReserve,
 		"ledger.available":               s.ledgerAvailable,

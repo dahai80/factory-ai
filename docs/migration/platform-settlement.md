@@ -30,8 +30,7 @@ of the above.
 Consumer cutovers still pending in this repo: P2 internal/compliance ->
 guard scan API (guard daemon UDS, fg-pyo3 for the Python side), P3
 approvals -> harness gates adapter (now unblocked by #477/#479),
-P4 ledger -> commerce, P6 email sidecar -> channel, P7 cowork/gateway
-decouple.
+P6 email sidecar -> channel, P7 cowork/gateway decouple.
 
 ## P5 — DONE (2026-12-25)
 
@@ -47,6 +46,34 @@ fail-closed without the token. The local ownership tables (migration 0014)
 are dormant (no reads/writes); DROP is gated on the operator data migration
 to identity.
 
+## P4 — DONE (2026-12-25, commission slice)
+
+`internal/ledger/commission.go` (the D-18 `BindCommissionQuote` tiered
+computation; zero external callers, no prior RPC surface) is DELETED; the
+commission authority is fusion-commerce#19's `POST /v1/commission/quote` +
+`/v1/commission/bind` (field-for-field the ported contract, upstream
+`(tenant, client_ref)` binding row + audit stream, bind idempotent per
+`(tenant, client_ref)`). New `internal/commerce` HTTP client (`Quote` /
+`Bind`); the tenant rides the `X-Fusion-Tenant` header, never the body; the
+upstream `{"error", "detail"}` envelope types to `*commerce.APIError`. New
+RPC `commission.quote` / `commission.bind` (params = `tenant_id` + the
+`CommissionQuoteInput` fields). Wiring is env-based: `FUSION_COMMERCE_URL`
+(default `http://127.0.0.1:11512`) + `FUSION_COMMERCE_TOKEN`, nil backend
+fail-closed without the token.
+
+UPSTREAM GAP (issue filed on dahai80/fusion-commerce): the commission
+routes are guarded by identity JWT `s.auth` only — the existing
+`internalAuth` service-token mode (bearer `FUSION_COMMERCE_INTERNAL_TOKEN`
++ `X-Fusion-Tenant`) is not applied there. Until upstream lands the fix,
+live service-to-service calls 401; the client surfaces that as the typed
+`APIError` (fail visible, never a fabricated verdict).
+
+SCOPE NOTE: only the commission slice was replaceable. The remaining ledger
+verbs (`ledger.ensure_pool` .. `ledger.payment_fact`: pools, reserve, CAS
+settle, FX snapshots, payment facts) have NO upstream counterpart in
+fusion-commerce — they stay local and are removed from the gated-deletion
+list below.
+
 ## Pending deletions (gated)
 
 | Item | Trigger |
@@ -54,6 +81,6 @@ to identity.
 | `internal/evidence/*` | P1 cutover: fusion-evidence live |
 | `internal/compliance/*` | P2 cutover: fusion-guard scan API |
 | `internal/approvals/*` | P3 cutover: harness gates (adapter remains) |
-| `internal/ledger/*` | P4 cutover: commerce commission/ledger API |
+| ledger non-commission verbs | upstream pool/settle/FX/payment-facts surface exists |
 | ownership tables (migration 0014, dormant) | operator data migration to identity completes |
 | embedded email sidecar | P6 cutover: fusion-channel ingest |

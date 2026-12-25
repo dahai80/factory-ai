@@ -800,6 +800,22 @@ message) until its backend is wired — the daemon main wires all of them.
   token the ownership RPCs fail closed. The dormant local tables (migration
   0014) are no longer read or written; data migration to identity is an
   operator step.
+- **Commission** (`commission.quote` / `commission.bind`, P4 settlement):
+  a thin adapter over the fusion-commerce commission authority
+  (`POST /v1/commission/quote` + `/v1/commission/bind`). The local
+  `BindCommissionQuote` tiered-computation retired with the cutover — the
+  upstream `(tenant, client_ref)` binding row and its audit stream are the
+  ledger record now; `bind` is idempotent per `(tenant, client_ref)` (a
+  replay returns the stored row). The tenant rides the `X-Fusion-Tenant`
+  header, never the body. Wiring: `FUSION_COMMERCE_URL` (default
+  `http://127.0.0.1:11512`) + `FUSION_COMMERCE_TOKEN`; without a token the
+  commission RPCs fail closed. NOTE: upstream currently guards the
+  commission routes with identity JWTs only (`internalAuth` service-token
+  mode is not yet applied there — tracked in dahai80/fusion-commerce); until
+  that lands, live calls surface the upstream 401 as a typed error. The
+  remaining ledger verbs (`ledger.ensure_pool` .. `ledger.payment_fact`)
+  stay local: pools/reserve/settle/FX/payment-facts have no upstream
+  counterpart yet.
 - **Ledger** (`ledger.ensure_pool` .. `ledger.payment_fact`): USD-minor
   pools with reservation legs (currency/quota/token), CAS-versioned settles
   that release under-spend, FX snapshots (fresh/cache/operator sources) and
