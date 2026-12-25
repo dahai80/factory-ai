@@ -789,6 +789,22 @@ message) until its backend is wired — the daemon main wires all of them.
   otherwise the compliance RPCs fail closed. Auth is the guard's peercred
   check (same uid) plus per-call tenant authorization. Operations preflight
   (`LatestPass`) rides the same guard surface.
+- **Approvals** (`approval.request` / `decide` / `list`, P3 settlement):
+  the fusion-harness gates CAS (dahai80/fusion-harness#474) is the
+  decision-concurrency authority — every request opens a harness gate and
+  stores its one-time CAS token (migration 0022); every decide must WIN the
+  gate's compare-and-swap (exactly one decide wins, the loser is refused
+  before any local write) before the local row flips, with the pending
+  state re-checked inside the transaction. Persistence stays
+  factory-ai-side (SQLite rows, hash-bound subjects, the price snapshot
+  behind `LatestApprovedPrice`, the list verb, hash-chained events) — the
+  harness keeps its gates in memory only, so a harness restart self-heals:
+  a decide on a dropped gate recreates a fresh gate and still flips the row
+  exactly once. With the harness down, decide refuses fail-closed and the
+  row stays pending. Wiring: `FUSION_HARNESS_SOCKET` (default
+  `$FUSION_HOME/run/harness.sock`, `FUSION_HOME` defaulting to `~/.fusion`,
+  matching harness start.sh); without the socket the pre-cutover local-only
+  decide path stays.
 - **Evidence** (`evidence.publish` / `evidence.recover`): content-addressed
   sha256 blob store under `<data>/evidence` with quarantine on digest
   mismatch; evidence refs are what operations and reconciliations cite.

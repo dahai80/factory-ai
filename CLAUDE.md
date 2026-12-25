@@ -299,6 +299,37 @@ ownership domain and settles it into the identity daemon's
   or writes them; dropping them is gated on the operator data migration to
   identity (tracked in `docs/migration/platform-settlement.md`).
 
+## P3 settlement cutover (approvals -> fusion-harness gates CAS)
+
+P3 (issue #21 leg, upstream dahai80/fusion-harness#474/#479) makes the
+harness daemon's gates CAS the decision-concurrency authority for human
+approvals; `internal/approvals` shrinks to the adapter the deprecation
+marker promised:
+
+- `internal/harness` is the new UDS JSON-RPC client: `Create` (opens a
+  `human_approval` gate, returns the ONE-TIME cas token), `Query`, `Decide`
+  (compare-and-swap; vocabulary approved|rejected — mapped from
+  approve|reject), and `IsGateError` (harness STRING code `gate_error`:
+  unknown gate / already decided / token mismatch).
+- Adapter behavior: `Request` opens the gate BEFORE the local insert
+  (gate_id + cas_token stored in migration 0022 columns); `Decide` wins the
+  gate CAS BEFORE the write transaction (no network I/O inside the SQLite
+  write lock), re-checks pending inside the transaction (second winner
+  filter), then flips + snapshots + events unchanged. A decided gate = the
+  race was lost (fail closed); an unknown gate (in-memory authority lost to
+  a harness restart) self-heals by recreating a fresh gate and deciding on
+  it — the row still flips exactly once. Harness unreachable = decide
+  refuses, row stays pending.
+- KEPT factory-ai-side (harness has none of it): SQLite rows, hash-bound
+  subjects, `LatestApprovedPrice`/`LatestApprovedPriceWith` (retro/report/
+  finance), the list verb, hash-chained events, price_override snapshots.
+- Wiring (main.go): `FUSION_HARNESS_SOCKET` (default
+  `$FUSION_HOME/run/harness.sock`, FUSION_HOME default `~/.fusion`);
+  socket-absent = the pre-cutover local-only decide path (not an error —
+  the harness may simply not be deployed).
+- `internal/harness/testdaemon` is the stub harness (real CAS semantics,
+  STRING gate_error codes, sockets under /tmp).
+
 ## P2 settlement cutover (compliance -> fusion-guard)
 
 P2 (issue #21 leg, upstream dahai80/fusion-guard#62) retires the local

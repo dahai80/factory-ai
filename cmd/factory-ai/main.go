@@ -33,6 +33,7 @@ import (
 	"github.com/dahai80/factory-ai/internal/events"
 	"github.com/dahai80/factory-ai/internal/evidence"
 	"github.com/dahai80/factory-ai/internal/gates"
+	"github.com/dahai80/factory-ai/internal/harness"
 	"github.com/dahai80/factory-ai/internal/lead"
 	"github.com/dahai80/factory-ai/internal/ledger"
 	"github.com/dahai80/factory-ai/internal/operations"
@@ -481,6 +482,25 @@ func main() {
 	smm := sm.New(&cfg.Pipeline, st, evlog)
 	ev := gates.New(st, &cfg.Pipeline, configRoot)
 	apr := approvals.New(st, evlog)
+	// Approvals (P3 settlement) use the fusion-harness gates CAS as the
+	// decision-concurrency authority when the daemon's socket exists
+	// (FUSION_HARNESS_SOCKET, default $FUSION_HOME/run/harness.sock with
+	// FUSION_HOME defaulting to ~/.fusion, matching harness start.sh).
+	// Without the socket the pre-cutover local-only decide path stays.
+	harnessSock := os.Getenv("FUSION_HARNESS_SOCKET")
+	if harnessSock == "" {
+		fusionHome := os.Getenv("FUSION_HOME")
+		if fusionHome == "" {
+			fusionHome = filepath.Join(os.Getenv("HOME"), ".fusion")
+		}
+		harnessSock = filepath.Join(fusionHome, "run", "harness.sock")
+	}
+	if _, err := os.Stat(harnessSock); err == nil {
+		apr.SetGates(harness.NewClient(harnessSock))
+		log.Printf("factory-ai: approvals decision authority settled to fusion-harness sock=%s", harnessSock)
+	} else {
+		log.Printf("factory-ai: harness gates absent: socket %s not found (approvals decide locally)", harnessSock)
+	}
 	rds := readiness.New(cfg, tr, studioSock)
 	ret := retro.New(cfg, st, evlog, apr, configRoot)
 	smm.SetArchiveHook(ret.ArchiveHook)

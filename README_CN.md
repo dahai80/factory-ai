@@ -690,6 +690,18 @@ USD-minor 预算台账、试点工时导入与业务报表。在 M0-M4 方法集
   才接线 backend，否则 compliance RPC 全部 fail-closed。鉴权为 guard 的
   peercred（同 uid）+ 逐调用租户授权。operations preflight（`LatestPass`）
   走同一 guard 面。
+- **审批**（`approval.request` / `decide` / `list`，P3 结算切换）：
+  fusion-harness gates CAS（dahai80/fusion-harness#474）为决策并发权威 ——
+  每个请求打开一个 harness gate 并保存其一次性 CAS token（migration 0022）；
+  每次 decide 必须先赢得 gate 的 compare-and-swap（恰好一个决策者胜出，
+  败者在任何本地写入前被拒绝），本地行才翻转，事务内二次校验 pending 状态。
+  持久化保留在 factory-ai 侧（SQLite 行、哈希绑定 subject、
+  `LatestApprovedPrice` 背后的价格快照、list 动词、哈希链事件）—— harness
+  仅在内存中保存 gates，因此 harness 重启自愈：对已丢失 gate 的 decide 会
+  重建新 gate 并仍然恰好翻转一次。harness 宕机时 decide fail-closed 拒绝，
+  行保持 pending。接线：`FUSION_HARNESS_SOCKET`（默认
+  `$FUSION_HOME/run/harness.sock`，`FUSION_HOME` 默认 `~/.fusion`，与
+  harness start.sh 一致）；无 socket 时保持切换前纯本地 decide 路径。
 - **证据**（`evidence.publish` / `evidence.recover`）：`<data>/evidence`
   下按 sha256 寻址的 blob 存储，摘要不匹配即隔离；operations 与结算引用
   的就是这些 evidence。
