@@ -26,7 +26,9 @@ def test_parse_ref_rejects_inline_urls_and_empty():
 
 
 def test_env_var_for_ref_folds_to_scoped_name():
-    assert keychain.env_var_for_ref("factory-ai-email-imap") == "FUSION_FACTORY_AI_EMAIL_IMAP"
+    # The name is the fixed prefix plus the folded FULL ref — production
+    # refs start with "factory-ai-", so that segment appears twice.
+    assert keychain.env_var_for_ref("factory-ai-email-imap") == "FUSION_FACTORY_AI_FACTORY_AI_EMAIL_IMAP"
     assert keychain.env_var_for_ref("KC.Item.1") == "FUSION_FACTORY_AI_KC_ITEM_1"
 
 

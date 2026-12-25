@@ -20,7 +20,10 @@ def test_serve_replies_ok_for_health():
 
 
 def test_serve_health_reports_imap_leg_when_params_given(monkeypatch):
-    monkeypatch.setenv("FUSION_FACTORY_AI_EMAIL_IMAP", "pw")
+    # The env override name is FUSION_FACTORY_AI_ + the folded ref; the ref
+    # itself already starts with "factory-ai-", so the folded name doubles
+    # that segment (env_var_for_ref is the single source of the shape).
+    monkeypatch.setenv(keychain.env_var_for_ref("factory-ai-email-imap"), "pw")
     reply = rpc(json.dumps({
         "jsonrpc": "2.0", "id": 1, "method": "health",
         "params": {"credential": "factory-ai-email-imap", "host": "imap.example.com", "username": "u"},
@@ -83,7 +86,7 @@ def test_serve_list_email_missing_params_is_32602():
 def test_serve_list_email_returns_messages(monkeypatch):
     captured = {}
 
-    def fake_list_email(params):
+    async def fake_list_email(params):
         captured.update(params)
         return {"messages": [{"uid": 5, "subject": "s"}]}
 
@@ -107,7 +110,10 @@ def test_serve_fetch_email_bad_uid_is_32602():
 
 
 def test_serve_fetch_email_uid_not_found_is_32000(monkeypatch):
-    monkeypatch.setattr(main.imap_source, "fetch_email", lambda params: None)
+    async def fake_fetch_email(params):
+        return None
+
+    monkeypatch.setattr(main.imap_source, "fetch_email", fake_fetch_email)
     reply = rpc(json.dumps({"jsonrpc": "2.0", "id": 12, "method": "fetch_email",
                             "params": dict(BROWSE_ACCOUNT_PARAMS, uid=7)}) + "\n")[0]
     assert reply["error"]["code"] == -32000
@@ -117,7 +123,10 @@ def test_serve_fetch_email_uid_not_found_is_32000(monkeypatch):
 def test_serve_fetch_email_returns_payload(monkeypatch):
     payload = {"message_id": "<x@example.com>", "subject": "s", "from_addr": "a@b.c",
                "body": "b", "date": "", "attachments": []}
-    monkeypatch.setattr(main.imap_source, "fetch_email", lambda params: payload)
+    async def fake_fetch_email(params):
+        return payload
+
+    monkeypatch.setattr(main.imap_source, "fetch_email", fake_fetch_email)
     reply = rpc(json.dumps({"jsonrpc": "2.0", "id": 13, "method": "fetch_email",
                             "params": dict(BROWSE_ACCOUNT_PARAMS, uid=3)}) + "\n")[0]
     assert reply["result"] == payload

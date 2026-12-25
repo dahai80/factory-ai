@@ -319,7 +319,14 @@ def normalize_list_limit(value) -> int:
 def iso_date_from_raw(raw: bytes) -> str:
     # Date header -> ISO-8601 string; "" on a missing or unparseable date.
     msg = BytesParser(policy=policy.default).parsebytes(raw)
-    value = str(msg.get("Date", "") or "").strip()
+    return iso_date_from_header(str(msg.get("Date", "") or "").strip())
+
+
+def iso_date_from_header(value: str) -> str:
+    # Raw Date header string -> ISO-8601; "" on a missing or unparseable
+    # value. fusion-channel's list() rows carry the raw header, so the
+    # conversion happens here without a second MIME parse.
+    value = str(value or "").strip()
     if not value:
         return ""
     try:
@@ -329,127 +336,83 @@ def iso_date_from_raw(raw: bytes) -> str:
         return ""
 
 
-def list_email_core(fetch, limit) -> list[dict]:
-    # fetch() -> list[(uid, raw_bytes)] injectable for offline tests (the
-    # production closure is build_browse_fetch). Newest uid first, bounded by
-    # the normalized limit. Pure read: no SeenStore, no cursor, no dedup —
-    # rows without a Message-ID are listed with message_id "".
-    limit = normalize_list_limit(limit)
-    pairs = sorted(fetch() or [], key=lambda pair: pair[0], reverse=True)[:limit]
-    rows = []
-    for uid, raw in pairs:
-        lead = parse_email(raw)
-        rows.append({
-            "uid": int(uid),
-            "message_id": str(lead.get("message_id", "")),
-            "subject": str(lead.get("subject", "")),
-            "from_addr": str(lead.get("from_addr", "")),
-            "date": iso_date_from_raw(raw),
-            "excerpt": str(lead.get("body", ""))[:EXCERPT_CHARS],
-        })
-    logger.info("list_email done fetched=%d rows=%d limit=%d", len(pairs), len(rows), limit)
-    return rows
+def build_read_adapter(params: dict, password: str) -> EmailImapAdapter:
+    # Read-side adapter for browse/ingest-by-uid (P6 cutover): all IMAP
+    # session/PEEK/search plumbing lives in fusion-channel's EmailImapAdapter
+    # (v0.1.10 list/fetch, strictly read-only). Injectable in tests via
+    # monkeypatch. The poll path is NOT cut over: adapter.list caps at 50
+    # (newest window) which would permanently starve the oldest mail in a
+    # backlog larger than 50 — the UID-cursor UNSEEN search has no upstream
+    # equivalent, so poll keeps its imap_fetch injection.
+    credentials = {
+        "host": params.get("host", ""),
+        "username": params.get("username", ""),
+        "password": password,
+    }
+    config = {"folder": params.get("folder") or "INBOX"}
+    return EmailImapAdapter(ADAPTER_CHANNEL_ID, credentials=credentials, config=config)
 
 
-def fetch_email_core(fetch, uid: int):
-    # One raw by uid through the injectable fetch; None when the mailbox has
-    # no such uid (the RPC handler turns that into a -32000 error).
-    for raw_uid, raw in fetch() or []:
-        if int(raw_uid) == uid:
-            lead = parse_email(raw)
-            return {
-                "message_id": str(lead.get("message_id", "")),
-                "subject": str(lead.get("subject", "")),
-                "from_addr": str(lead.get("from_addr", "")),
-                "body": str(lead.get("body", "")),
-                "date": iso_date_from_raw(raw),
-                "attachments": extract_attachments(raw),
-            }
-    return None
-
-
-def build_browse_fetch(params: dict, password: str, limit: int):
-    # Read-only IMAP fetch for list_email: uid search ALL over a readonly
-    # select, newest uids first, bounded by limit, each fetched RFC822. Pure
-    # read: it never constructs a SeenStore, advances a cursor, or writes any
-    # state file.
-    import imaplib
-
-    host = params.get("host", "")
-    port = int(params.get("imap_port") or 993)
-    username = params.get("username", "")
-    folder = params.get("folder") or "INBOX"
-
-    def fetch() -> list[tuple]:
-        conn = imaplib.IMAP4_SSL(host, port)
-        try:
-            conn.login(username, password)
-            conn.select(folder, readonly=True)
-            status, data = conn.uid("search", None, "ALL")
-            if status != "OK":
-                logger.warning("imap browse search failed folder=%s status=%s", folder, status)
-                return []
-            uids = sorted((int(u) for u in data[0].split()), reverse=True)[:limit]
-            out = []
-            for u in uids:
-                status, msg_data = conn.uid("fetch", str(u), "(RFC822)")
-                if status == "OK" and msg_data and msg_data[0] is not None:
-                    out.append((u, msg_data[0][1]))
-                else:
-                    logger.warning("imap browse fetch failed folder=%s uid=%d status=%s", folder, u, status)
-            logger.info("imap browse fetch done folder=%s fetched=%d limit=%d", folder, len(out), limit)
-            return out
-        finally:
-            with contextlib.suppress(Exception):
-                conn.logout()
-
-    return fetch
-
-
-def build_read_fetch(params: dict, password: str, uid: int):
-    # Read-only single-message fetch for fetch_email: one uid fetched RFC822
-    # over a readonly select; an empty result means "not found" upstream.
-    import imaplib
-
-    host = params.get("host", "")
-    port = int(params.get("imap_port") or 993)
-    username = params.get("username", "")
-    folder = params.get("folder") or "INBOX"
-
-    def fetch() -> list[tuple]:
-        conn = imaplib.IMAP4_SSL(host, port)
-        try:
-            conn.login(username, password)
-            conn.select(folder, readonly=True)
-            status, msg_data = conn.uid("fetch", str(uid), "(RFC822)")
-            if status == "OK" and msg_data and msg_data[0] is not None:
-                return [(uid, msg_data[0][1])]
-            logger.warning("imap read fetch failed folder=%s uid=%d status=%s", folder, uid, status)
-            return []
-        finally:
-            with contextlib.suppress(Exception):
-                conn.logout()
-
-    return fetch
-
-
-def list_email(params: dict) -> dict:
-    # Production entry behind the list_email RPC: the password resolves
-    # sidecar-side from the keychain ref, then the pure browse core runs over
-    # the readonly IMAP fetch. No state objects are constructed or written.
+async def list_email(params: dict) -> dict:
+    # Production entry behind the list_email RPC (P6 cutover): headers come
+    # from adapter.list (newest-first, readonly BODY.PEEK[HEADER]), each
+    # row's excerpt from a per-uid adapter.fetch (readonly BODY.PEEK[]).
+    # fusion-channel opens one stateless session per call — no batch fetch
+    # exists upstream, so a page costs one session per row. Pure read: no
+    # SeenStore, no cursor, no state writes. Wire shape unchanged (uid int,
+    # ISO date, 2000-char excerpt); rows without a Message-ID list with "".
     from keychain import resolve_secret
 
     password = resolve_secret(params.get("credential", ""))
-    fetch = build_browse_fetch(params, password, normalize_list_limit(params.get("limit")))
-    return {"messages": list_email_core(fetch, params.get("limit"))}
+    limit = normalize_list_limit(params.get("limit"))
+    adapter = build_read_adapter(params, password)
+    headers = await adapter.list(limit)
+    rows = []
+    for row in headers:
+        uid = int(row.get("uid", 0))
+        excerpt = ""
+        raw = await adapter.fetch(str(uid))
+        message_id = str(row.get("message_id", "") or "")
+        if raw is not None:
+            lead = parse_email(raw)
+            excerpt = str(lead.get("body", ""))[:EXCERPT_CHARS]
+            if not message_id:
+                # Header row without a Message-ID: fall back to the parsed
+                # full MIME (the raw may still carry one; a truly missing
+                # id stays "").
+                message_id = str(lead.get("message_id", "") or "")
+            if not row.get("date"):
+                row["date"] = iso_date_from_raw(raw)
+        rows.append({
+            "uid": uid,
+            "message_id": message_id,
+            "subject": str(row.get("subject", "") or ""),
+            "from_addr": str(row.get("from_address", "") or ""),
+            "date": iso_date_from_header(row.get("date", "")),
+            "excerpt": excerpt,
+        })
+    logger.info("list_email done rows=%d limit=%d", len(rows), limit)
+    return {"messages": rows}
 
 
-def fetch_email(params: dict):
-    # Production entry behind the fetch_email RPC: single readonly uid fetch;
-    # returns None when the uid is absent (handler raises the RPCError).
+async def fetch_email(params: dict):
+    # Production entry behind the fetch_email RPC (P6 cutover): one readonly
+    # full-MIME fetch through adapter.fetch; None when the uid is absent
+    # (the RPC handler turns that into a -32000 error).
     from keychain import resolve_secret
 
     uid = int(params.get("uid"))
     password = resolve_secret(params.get("credential", ""))
-    fetch = build_read_fetch(params, password, uid)
-    return fetch_email_core(fetch, uid)
+    adapter = build_read_adapter(params, password)
+    raw = await adapter.fetch(str(uid))
+    if raw is None:
+        return None
+    lead = parse_email(raw)
+    return {
+        "message_id": str(lead.get("message_id", "")),
+        "subject": str(lead.get("subject", "")),
+        "from_addr": str(lead.get("from_addr", "")),
+        "body": str(lead.get("body", "")),
+        "date": iso_date_from_raw(raw),
+        "attachments": extract_attachments(raw),
+    }
