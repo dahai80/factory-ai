@@ -26,8 +26,8 @@ class FactoryAi < Formula
   depends_on "rust"
 
   resource "fusion-channel" do
-    url "https://pypi.io/packages/source/f/fusion-channel/fusion_channel-0.1.8.tar.gz"
-    sha256 "cacb5b0917305332dce9de4c2227e226c2bf1bc051ec424e2d59ffcdce03ff20"
+    url "https://files.pythonhosted.org/packages/5a/b2/eb53c768b977cb9c288c49a5c19d717ec18f4aa8d35332ce86591f92c242/fusion_channel-0.1.10.tar.gz"
+    sha256 "2201072f815fd4a037f7c2cf2c77e5b8c30dbb6b4e6a4b32f815813ada2c8d43"
   end
 
   resource "aiosqlite" do
