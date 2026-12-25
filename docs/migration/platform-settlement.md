@@ -21,8 +21,17 @@ P1 fusion-evidence#1 ACCEPTED (evidence journal live as library+CLI); P4 source 
 fusion-commerce#19 ACCEPTED (commission quote/bind + 7 contract cases); P6 source ready
 fusion-channel#10 ACCEPTED (email IMAP + scout source + ingest); P7 flow nodes ready
 fusion-flow#8 ACCEPTED. P3 fusion-harness#474 ACCEPTED (CAS gates + stop-evidence
-recorder, v0.74.0). P2 (guard) open. approvals->harness-adapter cutover blocked on
-fusion-harness#477 (terminal field type divergence + missing daemon RPC surface).
+recorder, v0.74.0) and #477 ACCEPTED (contract-03 terminal string + UDS RPC,
+2046/2046, v0.75.0). P2 fusion-guard#62 ACCEPTED (40/40 compliance crate incl.
+differential fuzz against an independent port of THIS repo's internal/compliance,
+fg-ipc/fg-store/pyo3, v0.2.0-rc.19). Upstream acceptance comments posted on all
+of the above.
+
+Consumer cutovers still pending in this repo: P2 internal/compliance ->
+guard scan API (guard daemon UDS, fg-pyo3 for the Python side), P3
+approvals -> harness gates adapter (now unblocked by #477/#479),
+P4 ledger -> commerce, P5 ownership -> identity, P6 email sidecar ->
+channel, P7 cowork/gateway decouple.
 
 ## Pending deletions (gated)
 
