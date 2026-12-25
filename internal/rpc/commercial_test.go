@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/dahai80/factory-ai/internal/accesspolicy"
+	"github.com/dahai80/factory-ai/internal/commerce"
 	"github.com/dahai80/factory-ai/internal/commercial"
 	"github.com/dahai80/factory-ai/internal/compliance"
 	"github.com/dahai80/factory-ai/internal/evidence"
@@ -54,6 +55,15 @@ func (f *fixture) wireOwnershipClient(baseURL string) {
 	})
 }
 
+// wireCommerceClient registers the P4 commission backend as a fusion-commerce
+// client pointed at the given stub server URL.
+func (f *fixture) wireCommerceClient(baseURL string) {
+	f.t.Helper()
+	f.svc.SetCommercialBackends(CommercialBackends{
+		Commerce: commerce.NewClient(baseURL, "svc-token"),
+	})
+}
+
 // Every commercial method must be registered after normal construction and
 // fail closed (-32000) with its pinned message when the backend is absent.
 func TestCommercialMethodsFailClosedWithoutBackends(t *testing.T) {
@@ -71,6 +81,7 @@ func TestCommercialMethodsFailClosedWithoutBackends(t *testing.T) {
 		"compliance.scan", "compliance.approve", "compliance.recheck",
 		"evidence.publish", "evidence.recover",
 		"ownership.declare", "ownership.get",
+		"commission.quote", "commission.bind",
 		"ledger.ensure_pool", "ledger.reserve", "ledger.available", "ledger.settle",
 		"ledger.release", "ledger.fx_record", "ledger.fx_resolve", "ledger.payment_fact",
 		"pilot.import", "pilot.labor", "business.report",

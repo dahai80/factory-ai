@@ -299,6 +299,35 @@ ownership domain and settles it into the identity daemon's
   or writes them; dropping them is gated on the operator data migration to
   identity (tracked in `docs/migration/platform-settlement.md`).
 
+## P4 settlement cutover (commission -> fusion-commerce)
+
+P4 (issue #21 leg, upstream dahai80/fusion-commerce#19) retires the local
+commission slice and settles it into the commerce daemon's
+`POST /v1/commission/quote` + `/v1/commission/bind`:
+
+- `internal/ledger/commission.go` (the D-18 `BindCommissionQuote` tiered
+  computation, zero external callers) is DELETED. The upstream
+  `(tenant, client_ref)` binding row + audit stream are the ledger record
+  now; upstream `bind` is idempotent per `(tenant, client_ref)`.
+- `internal/commerce` is the new thin HTTP client (`Client`): `Quote`
+  (compute without persisting) and `Bind` (quote + persist, replay returns
+  the stored row). The tenant rides the `X-Fusion-Tenant` header, never the
+  body; upstream error envelope `{"error", "detail"}` types to
+  `*commerce.APIError`.
+- RPC: `commission.quote {tenant_id, ...CommissionQuoteInput}` and
+  `commission.bind {...}` (same params); `tenant_id`/`client_ref` empty is
+  `-32602`.
+- Wiring (main.go): `FUSION_COMMERCE_URL` (default
+  `http://127.0.0.1:11512`) + `FUSION_COMMERCE_TOKEN`; no token = nil
+  backend = the pinned `-32000` fail-closed error.
+- Upstream gap (issue filed on dahai80/fusion-commerce): the commission
+  routes currently accept identity JWTs only (`s.auth`); `internalAuth`
+  service-token mode is not applied there, so live service-to-service calls
+  401 until upstream lands the fix.
+- The remaining ledger verbs (`ledger.ensure_pool` .. `ledger.payment_fact`)
+  STAY LOCAL: pools/reserve/settle/FX/payment-facts have no upstream
+  counterpart yet (documented in the settlement doc, not deleted).
+
 ## Boundaries
 
 - Standalone repo — never import public fusion repos; no third-party

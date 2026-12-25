@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dahai80/factory-ai/internal/accesspolicy"
+	"github.com/dahai80/factory-ai/internal/commerce"
 	"github.com/dahai80/factory-ai/internal/commercial"
 	"github.com/dahai80/factory-ai/internal/compliance"
 	"github.com/dahai80/factory-ai/internal/evidence"
@@ -37,6 +38,7 @@ type CommercialBackends struct {
 	Compliance *compliance.Service
 	Evidence   *evidence.Store
 	Ownership  *ownership.Client
+	Commerce   *commerce.Client
 	Ledger     *ledger.Ledger
 	Pilot      *pilot.Service
 	Business   *report.BusinessService
@@ -52,6 +54,7 @@ var (
 	errNoCompliance = &rpcError{codeServer, "compliance service not initialized"}
 	errNoEvidence   = &rpcError{codeServer, "evidence store not initialized"}
 	errNoOwnership  = &rpcError{codeServer, "ownership backend not initialized (fusion-identity client absent: set FUSION_IDENTITY_SERVICE_TOKEN)"}
+	errNoCommerce   = &rpcError{codeServer, "commerce backend not initialized (fusion-commerce client absent: set FUSION_COMMERCE_TOKEN)"}
 	errNoLedger     = &rpcError{codeServer, "ledger service not initialized"}
 	errNoPilot      = &rpcError{codeServer, "pilot service not initialized"}
 	errNoBusiness   = &rpcError{codeServer, "business report service not initialized"}
@@ -629,6 +632,50 @@ func (s *Service) ownershipGet(params json.RawMessage) (any, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	return b.Ownership.Get(ctx, p.ResourceRef)
+}
+
+// --- commission.* (P4 settlement: fusion-commerce adapter, issue #19) ---
+
+// commissionQuote fronts the commerce daemon's POST /v1/commission/quote:
+// the D-18 tiered-commission verdict computed upstream without persisting
+// a ledger row. The local BindCommissionQuote computation retired with
+// this cutover; the wire shape is field-for-field the upstream
+// CommissionQuoteInput/CommissionQuoteBinding contract.
+func (s *Service) commissionQuote(params json.RawMessage) (any, error) {
+	return s.commissionCall(params, false)
+}
+
+// commissionBind fronts the commerce daemon's POST /v1/commission/bind:
+// quote + persist, idempotent per (tenant, client_ref) — a replay returns
+// the stored binding row.
+func (s *Service) commissionBind(params json.RawMessage) (any, error) {
+	return s.commissionCall(params, true)
+}
+
+func (s *Service) commissionCall(params json.RawMessage, bind bool) (any, error) {
+	b := s.backends
+	if b.Commerce == nil {
+		return nil, errNoCommerce
+	}
+	var p struct {
+		commerce.QuoteInput
+		TenantID string `json:"tenant_id"`
+	}
+	if err := decodeParams(params, &p); err != nil {
+		return nil, err
+	}
+	if p.TenantID == "" {
+		return nil, invalidParam("commission: tenant_id must not be empty")
+	}
+	if p.ClientRef == "" {
+		return nil, invalidParam("commission: client_ref must not be empty")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if bind {
+		return b.Commerce.Bind(ctx, p.TenantID, p.QuoteInput)
+	}
+	return b.Commerce.Quote(ctx, p.TenantID, p.QuoteInput)
 }
 
 // --- ledger.* ---

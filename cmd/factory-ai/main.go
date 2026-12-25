@@ -24,6 +24,7 @@ import (
 
 	"github.com/dahai80/factory-ai/internal/accesspolicy"
 	"github.com/dahai80/factory-ai/internal/approvals"
+	"github.com/dahai80/factory-ai/internal/commerce"
 	"github.com/dahai80/factory-ai/internal/commercial"
 	"github.com/dahai80/factory-ai/internal/compliance"
 	"github.com/dahai80/factory-ai/internal/config"
@@ -323,6 +324,21 @@ func wireCommercial(ctx context.Context, st *store.Store, configRoot, dataDir st
 	} else {
 		log.Printf("factory-ai: ownership backend absent: FUSION_IDENTITY_SERVICE_TOKEN not set (ownership RPCs fail closed)")
 	}
+	// Commerce (P4 settlement) is the fusion-commerce client:
+	// FUSION_COMMERCE_URL (default http://127.0.0.1:11512) +
+	// FUSION_COMMERCE_TOKEN; without a token the backend stays nil and the
+	// commission RPCs fail closed.
+	var com *commerce.Client
+	commerceURL := os.Getenv("FUSION_COMMERCE_URL")
+	if commerceURL == "" {
+		commerceURL = "http://127.0.0.1:11512"
+	}
+	if token := os.Getenv("FUSION_COMMERCE_TOKEN"); token != "" {
+		com = commerce.NewClient(commerceURL, token)
+		log.Printf("factory-ai: commission settled to fusion-commerce url=%s", commerceURL)
+	} else {
+		log.Printf("factory-ai: commerce backend absent: FUSION_COMMERCE_TOKEN not set (commission RPCs fail closed)")
+	}
 	// Operations preflight compares the latest compliance pass atomically
 	// (contract 05); the guard is the compliance service itself.
 	ops := operations.New(st, comm, prod, comp)
@@ -332,7 +348,7 @@ func wireCommercial(ctx context.Context, st *store.Store, configRoot, dataDir st
 	svc.SetCommercialBackends(rpc.CommercialBackends{
 		Policies: policies, Commercial: comm, Production: prod, Operations: ops,
 		Compliance: comp, Evidence: ev,
-		Ownership: own, Ledger: led, Pilot: pil, Business: biz,
+		Ownership: own, Commerce: com, Ledger: led, Pilot: pil, Business: biz,
 	})
 	log.Printf("factory-ai: commercial backends wired dir=%s", dataDir)
 }
