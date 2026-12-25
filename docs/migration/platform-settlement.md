@@ -27,8 +27,24 @@ differential fuzz against an independent port of THIS repo's internal/compliance
 fg-ipc/fg-store/pyo3, v0.2.0-rc.19). Upstream acceptance comments posted on all
 of the above.
 
-Consumer cutovers still pending in this repo: P6 email sidecar -> channel,
-P7 cowork/gateway decouple.
+Consumer cutovers still pending in this repo: P6 email sidecar -> channel
+(BLOCKED on upstream — see below), P7 cowork/gateway decouple (gated on P6
+per the plan; the factory-ai-local surface needs no change — the remaining
+P7 work lives in the console/gateway/cowork/flow repos).
+
+## P6 — BLOCKED on upstream (2026-12-25)
+
+The sidecar's IMAP polling leg is ready to retire, but fusion-channel today
+ships only `parse_inbound` + batch async `poll()` over UNSEEN — no
+read-only mailbox surface. factory-ai's M4a `source.browse`/`source.ingest`
+and the M4b feedback-snapshot flow require read-only `list(limit)`
+(newest-N headers, no `\Seen`/cursor mutation) and `fetch(uid)` (one
+message, arbitrary UID), which the adapter does not expose; a runnable
+consumption path (M4 bridge or documented embedding recipe) is also
+missing. Cutting over now would break shipped console features. Upstream
+request filed: dahai80/fusion-channel#12. The cutover proceeds when that
+surface lands: retire `imap_source.py` poll/list/fetch + SeenStore, keep
+`smtp_out.py` + `keychain.py`.
 
 ## P3 — DONE (2026-12-25)
 
@@ -117,4 +133,4 @@ list below.
 | compliance tables (migration 0019, dormant) | guard-side retention confirmed, operator data migration |
 | ledger non-commission verbs | upstream pool/settle/FX/payment-facts surface exists |
 | ownership tables (migration 0014, dormant) | operator data migration to identity completes |
-| embedded email sidecar | P6 cutover: fusion-channel ingest |
+| embedded email sidecar | P6 cutover: fusion-channel read surface (dahai80/fusion-channel#12) |
