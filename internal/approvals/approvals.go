@@ -16,10 +16,16 @@
 //     while the rowid is the stable integer handle.
 //
 // Deprecated: approval authority moves to fusion-harness gates CAS
-// (dahai80/fusion-harness#474). Shrink to an adapter at P3 cutover.
+// (dahai80/fusion-harness#474). At the P3 cutover this package is the
+// adapter: the harness gates CAS is the decision-concurrency authority
+// (exactly one decide wins per approval), while SQLite persistence, the
+// hash-bound subject, the price snapshot, the list verb, and the
+// hash-chained events stay factory-ai-side — the harness keeps its gates
+// in memory only.
 package approvals
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
@@ -29,6 +35,7 @@ import (
 	"time"
 
 	"github.com/dahai80/factory-ai/internal/events"
+	"github.com/dahai80/factory-ai/internal/harness"
 	"github.com/dahai80/factory-ai/internal/store"
 )
 
@@ -68,16 +75,30 @@ var hashRequiredActions = map[string]bool{
 const idRandomBytes = 6
 
 // Service records approval requests and decisions atomically with their
-// hash-chained event log entries.
+// hash-chained event log entries. When a harness gates client is set (P3
+// cutover), every request opens a harness gate and every decide must win
+// the gate's compare-and-swap before the local row flips.
 type Service struct {
-	st  *store.Store
-	log *events.Log
+	st    *store.Store
+	log   *events.Log
+	gates *harness.Client
 }
 
 // New returns an approvals Service over st, journaling to evlog.
 func New(st *store.Store, evlog *events.Log) *Service {
 	return &Service{st: st, log: evlog}
 }
+
+// SetGates wires the fusion-harness gates client (P3 cutover). Nil (the
+// unwired mode) keeps the pre-cutover local-only decide path. Safe to call
+// before first use.
+func (s *Service) SetGates(c *harness.Client) {
+	s.gates = c
+}
+
+// decideActor is the actor presented to the harness gate: decisions arrive
+// through this daemon, the human is behind the console call.
+const decideActor = "factory-ai"
 
 // Request records one approval request: pending row + approval.requested
 // event, committed together. subjectType names what is being approved (e.g.
@@ -112,6 +133,27 @@ func (s *Service) Request(subjectType, subjectHash, action string, projectID ...
 		return 0, err
 	}
 	ts := time.Now().UTC().Format(time.RFC3339)
+	// P3 cutover: the harness gate is the single-winner decide authority.
+	// It is opened BEFORE the local row so a stored row always has a gate;
+	// an orphan gate (local insert fails) dies with the in-memory authority.
+	var gateID, casToken string
+	if s.gates != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		payload := map[string]any{"subject_type": subjectType, "action": action}
+		if subjectHash != "" {
+			payload["subject_hash"] = subjectHash
+		}
+		if boundProject != "" {
+			payload["project_id"] = boundProject
+		}
+		gateID, casToken, err = s.gates.Create(ctx, ref, payload)
+		cancel()
+		if err != nil {
+			wrapped := fmt.Errorf("approvals: open harness gate action=%s: %w", action, err)
+			log.Printf("approvals: request failed action=%s: %v", action, wrapped)
+			return 0, wrapped
+		}
+	}
 	tx, err := s.st.DB().Begin()
 	if err != nil {
 		wrapped := fmt.Errorf("approvals: begin transaction: %w", err)
@@ -123,9 +165,9 @@ func (s *Service) Request(subjectType, subjectHash, action string, projectID ...
 		storedProject = boundProject
 	}
 	res, err := tx.Exec(
-		"INSERT INTO approvals (id, subject_type, subject_hash, action, status, requested_at, project_id) "+
-			"VALUES (?, ?, ?, ?, ?, ?, ?)",
-		ref, subjectType, subjectHash, action, StatusPending, ts, storedProject,
+		"INSERT INTO approvals (id, subject_type, subject_hash, action, status, requested_at, project_id, harness_gate_id, harness_cas_token) "+
+			"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		ref, subjectType, subjectHash, action, StatusPending, ts, storedProject, nullString(gateID), nullString(casToken),
 	)
 	if err != nil {
 		_ = tx.Rollback()
@@ -159,8 +201,16 @@ func (s *Service) Request(subjectType, subjectHash, action string, projectID ...
 		log.Printf("approvals: request failed action=%s: %v", action, wrapped)
 		return 0, wrapped
 	}
-	log.Printf("approvals: requested id=%d ref=%s action=%s subject_type=%s project_id=%s", rowid, ref, action, subjectType, boundProject)
+	log.Printf("approvals: requested id=%d ref=%s action=%s subject_type=%s project_id=%s harness_gate=%t", rowid, ref, action, subjectType, boundProject, gateID != "")
 	return rowid, nil
+}
+
+// nullString maps an empty string to SQL NULL.
+func nullString(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 // LatestApprovedPrice returns the price_override of the newest approved
@@ -223,11 +273,16 @@ func (s *Service) LatestApprovedPriceWith(q interface {
 	return "", false, nil
 }
 
-// Decide applies the human decision on one pending approval: status flip +
-// decided_at + optional price override snapshot + approval.decided event, all
-// in one transaction. decision is approve or reject (fail-closed otherwise).
-// Fail-closed: an unknown or already-decided approval, and a hash-required
-// action with an empty subject_hash, are errors - no partial state.
+// Decide applies the human decision on one pending approval. With the
+// harness gates wired (P3 cutover) the decision must FIRST win the gate's
+// compare-and-swap (exactly one decide wins; the loser is refused before
+// any local write), then the status flip + decided_at + optional price
+// override snapshot + approval.decided event commit in one transaction —
+// with the pending state re-checked inside the transaction so a gate-race
+// loser can never double-flip. decision is approve or reject (fail-closed
+// otherwise). Fail-closed: an unknown or already-decided approval, a
+// harness refusal, and a hash-required action with an empty subject_hash
+// are errors - no partial state.
 func (s *Service) Decide(id int64, decision string, priceOverride *string) error {
 	if decision != DecisionApprove && decision != DecisionReject {
 		err := fmt.Errorf("approvals: decision must be %q or %q, got %q", DecisionApprove, DecisionReject, decision)
@@ -235,16 +290,95 @@ func (s *Service) Decide(id int64, decision string, priceOverride *string) error
 		return err
 	}
 	ts := time.Now().UTC().Format(time.RFC3339)
+	// Pread the row (plain read): fail fast on unknown/decided rows and run
+	// the harness CAS BEFORE the write transaction so no network I/O sits
+	// inside the SQLite write lock. The pending check repeats inside the tx.
+	var status, action, subjectHash, ref, gateID, casToken string
+	err := s.st.DB().QueryRow(
+		"SELECT status, action, subject_hash, id, COALESCE(harness_gate_id, ''), COALESCE(harness_cas_token, '') FROM approvals WHERE rowid = ?", id,
+	).Scan(&status, &action, &subjectHash, &ref, &gateID, &casToken)
+	if err == sql.ErrNoRows {
+		err := fmt.Errorf("approvals: approval id=%d not found", id)
+		log.Printf("approvals: decide failed id=%d: %v", id, err)
+		return err
+	}
+	if err != nil {
+		wrapped := fmt.Errorf("approvals: read approval id=%d: %w", id, err)
+		log.Printf("approvals: decide failed id=%d: %v", id, wrapped)
+		return wrapped
+	}
+	if status != StatusPending {
+		err := fmt.Errorf("decide-after-decide fails closed: approval id=%d is %q, want %q", id, status, StatusPending)
+		log.Printf("approvals: decide failed id=%d: %v", id, err)
+		return err
+	}
+	if hashRequiredActions[action] && subjectHash == "" {
+		err := fmt.Errorf("approvals: approval id=%d action=%s has empty subject_hash (gate-bound approval, fail-closed)", id, action)
+		log.Printf("approvals: decide rejected id=%d: %v", id, err)
+		return err
+	}
+	// Harness CAS: the single-winner authority. An unknown gate (the
+	// authority is in-memory; a harness restart drops its gates) self-heals
+	// by opening a fresh gate and deciding on it — the local pending
+	// re-check inside the transaction stays the second winner filter.
+	gateRecreated := false
+	if s.gates != nil {
+		casWon := false
+		if gateID != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			_, casErr := s.gates.Decide(ctx, gateID, harnessDecision(decision), decideActor, casToken)
+			cancel()
+			switch {
+			case casErr == nil:
+				casWon = true
+			case harness.IsGateError(casErr):
+				// Decided gate = the CAS race was lost (fail closed); unknown
+				// gate = the authority dropped it (self-heal below).
+				ctx2, cancel2 := context.WithTimeout(context.Background(), 30*time.Second)
+				_, qErr := s.gates.Query(ctx2, gateID)
+				cancel2()
+				if qErr == nil {
+					err := fmt.Errorf("approvals: decision lost the harness CAS race id=%d: %w", id, casErr)
+					log.Printf("approvals: decide failed id=%d: %v", id, err)
+					return err
+				}
+				log.Printf("approvals: harness gate %s gone (authority restart?), recreating id=%d", gateID, id)
+			default:
+				wrapped := fmt.Errorf("approvals: harness decide id=%d: %w", id, casErr)
+				log.Printf("approvals: decide failed id=%d: %v", id, wrapped)
+				return wrapped
+			}
+		}
+		if !casWon {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			payload := map[string]any{"action": action, "recreated": true}
+			newID, newToken, cErr := s.gates.Create(ctx, ref, payload)
+			if cErr != nil {
+				cancel()
+				wrapped := fmt.Errorf("approvals: recreate harness gate id=%d: %w", id, cErr)
+				log.Printf("approvals: decide failed id=%d: %v", id, wrapped)
+				return wrapped
+			}
+			_, dErr := s.gates.Decide(ctx, newID, harnessDecision(decision), decideActor, newToken)
+			cancel()
+			if dErr != nil {
+				wrapped := fmt.Errorf("approvals: harness decide (recreated gate) id=%d: %w", id, dErr)
+				log.Printf("approvals: decide failed id=%d: %v", id, wrapped)
+				return wrapped
+			}
+			gateID, casToken, gateRecreated = newID, newToken, true
+		}
+	}
 	tx, err := s.st.DB().Begin()
 	if err != nil {
 		wrapped := fmt.Errorf("approvals: begin transaction: %w", err)
 		log.Printf("approvals: decide failed id=%d: %v", id, wrapped)
 		return wrapped
 	}
-	var status, action, subjectHash, ref string
+	var txStatus, txAction, txSubjectHash, txRef string
 	err = tx.QueryRow(
 		"SELECT status, action, subject_hash, id FROM approvals WHERE rowid = ?", id,
-	).Scan(&status, &action, &subjectHash, &ref)
+	).Scan(&txStatus, &txAction, &txSubjectHash, &txRef)
 	if err == sql.ErrNoRows {
 		_ = tx.Rollback()
 		err := fmt.Errorf("approvals: approval id=%d not found", id)
@@ -257,15 +391,15 @@ func (s *Service) Decide(id int64, decision string, priceOverride *string) error
 		log.Printf("approvals: decide failed id=%d: %v", id, wrapped)
 		return wrapped
 	}
-	if status != StatusPending {
+	if txStatus != StatusPending {
 		_ = tx.Rollback()
-		err := fmt.Errorf("decide-after-decide fails closed: approval id=%d is %q, want %q", id, status, StatusPending)
+		err := fmt.Errorf("decide-after-decide fails closed: approval id=%d is %q, want %q", id, txStatus, StatusPending)
 		log.Printf("approvals: decide failed id=%d: %v", id, err)
 		return err
 	}
-	if hashRequiredActions[action] && subjectHash == "" {
+	if hashRequiredActions[txAction] && txSubjectHash == "" {
 		_ = tx.Rollback()
-		err := fmt.Errorf("approvals: approval id=%d action=%s has empty subject_hash (gate-bound approval, fail-closed)", id, action)
+		err := fmt.Errorf("approvals: approval id=%d action=%s has empty subject_hash (gate-bound approval, fail-closed)", id, txAction)
 		log.Printf("approvals: decide rejected id=%d: %v", id, err)
 		return err
 	}
@@ -281,6 +415,17 @@ func (s *Service) Decide(id int64, decision string, priceOverride *string) error
 		wrapped := fmt.Errorf("approvals: update approval id=%d: %w", id, err)
 		log.Printf("approvals: decide failed id=%d: %v", id, wrapped)
 		return wrapped
+	}
+	if gateRecreated {
+		if _, err := tx.Exec(
+			"UPDATE approvals SET harness_gate_id = ?, harness_cas_token = ? WHERE rowid = ?",
+			gateID, casToken, id,
+		); err != nil {
+			_ = tx.Rollback()
+			wrapped := fmt.Errorf("approvals: store recreated gate id=%d: %w", id, err)
+			log.Printf("approvals: decide failed id=%d: %v", id, wrapped)
+			return wrapped
+		}
 	}
 	payload := map[string]any{
 		"decision": decision,
@@ -316,8 +461,17 @@ func (s *Service) Decide(id int64, decision string, priceOverride *string) error
 		log.Printf("approvals: decide failed id=%d: %v", id, wrapped)
 		return wrapped
 	}
-	log.Printf("approvals: decided id=%d decision=%s status=%s price_override=%t", id, decision, newStatus, priceOverride != nil)
+	log.Printf("approvals: decided id=%d decision=%s status=%s price_override=%t harness_cas=%t", id, decision, newStatus, priceOverride != nil, s.gates != nil)
 	return nil
+}
+
+// harnessDecision maps the local decision vocabulary onto the harness gate
+// vocabulary.
+func harnessDecision(decision string) string {
+	if decision == DecisionApprove {
+		return harness.StateApproved
+	}
+	return harness.StateRejected
 }
 
 // List returns every approval row, oldest first, with the rowid handle the

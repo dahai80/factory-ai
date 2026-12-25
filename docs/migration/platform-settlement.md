@@ -27,9 +27,28 @@ differential fuzz against an independent port of THIS repo's internal/compliance
 fg-ipc/fg-store/pyo3, v0.2.0-rc.19). Upstream acceptance comments posted on all
 of the above.
 
-Consumer cutovers still pending in this repo: P3
-approvals -> harness gates adapter (now unblocked by #477/#479),
-P6 email sidecar -> channel, P7 cowork/gateway decouple.
+Consumer cutovers still pending in this repo: P6 email sidecar -> channel,
+P7 cowork/gateway decouple.
+
+## P3 — DONE (2026-12-25)
+
+The fusion-harness gates CAS (dahai80/fusion-harness#474, RPC #479) is the
+decision-concurrency authority for human approvals; `internal/approvals` is
+now the adapter. New `internal/harness` UDS client (`gates.create` /
+`gates.query` / `gates.decide`, STRING `gate_error` codes). Request opens
+the gate before the local insert (gate id + one-time CAS token in migration
+0022 columns); decide must win the CAS before the write transaction, with
+the pending re-check inside the transaction as the second winner filter. A
+decided gate = race lost (fail closed); an unknown gate (harness restart
+drops the in-memory authority) self-heals via gate recreation — the row
+still flips exactly once; harness down = decide refuses, row stays pending.
+Persistence stays factory-ai-side: rows, hash-bound subjects,
+`LatestApprovedPrice`/`With` (retro/report/finance), list verb, hash-chained
+events, price_override snapshots. Wiring: `FUSION_HARNESS_SOCKET` (default
+`$FUSION_HOME/run/harness.sock`); socket-absent keeps the pre-cutover
+local-only path. The `internal/approvals/*` gated-deletion entry is
+REPLACED: the package remains as the permanent adapter (storage +
+enrichment), only the decision concurrency moved upstream.
 
 ## P2 — DONE (2026-12-25)
 
@@ -96,7 +115,6 @@ list below.
 |---|---|
 | `internal/evidence/*` | P1 cutover: fusion-evidence live |
 | compliance tables (migration 0019, dormant) | guard-side retention confirmed, operator data migration |
-| `internal/approvals/*` | P3 cutover: harness gates (adapter remains) |
 | ledger non-commission verbs | upstream pool/settle/FX/payment-facts surface exists |
 | ownership tables (migration 0014, dormant) | operator data migration to identity completes |
 | embedded email sidecar | P6 cutover: fusion-channel ingest |
