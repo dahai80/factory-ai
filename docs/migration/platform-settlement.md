@@ -15,6 +15,13 @@ factory-ai becomes their consumer. Direct console<->factory-ai calls retire at P
 | `internal/approvals` | fusion-harness gates CAS (shrink to adapter) | dahai80/fusion-harness#474 |
 | `internal/evidence/store.go` | fusion-evidence journal | dahai80/fusion-evidence#1 |
 
+## Upstream status 2026-12-25
+
+P1 fusion-evidence#1 ACCEPTED (evidence journal live as library+CLI); P4 source ready
+fusion-commerce#19 ACCEPTED (commission quote/bind + 7 contract cases); P6 source ready
+fusion-channel#10 ACCEPTED (email IMAP + scout source + ingest); P7 flow nodes ready
+fusion-flow#8 ACCEPTED. P2/P3 (guard, harness) still open.
+
 ## Pending deletions (gated)
 
 | Item | Trigger |
