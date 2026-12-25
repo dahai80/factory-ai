@@ -85,25 +85,27 @@ def missing_account_fields(params: dict) -> list[str]:
 
 
 def list_email_reply(params: dict) -> dict:
-    # Read-only mailbox browse. The core is a pure read (no SeenStore, no
-    # UID cursor, no state writes); only the account fields are validated
-    # here, the credential ref resolves sidecar-side in imap_source.
+    # Read-only mailbox browse (P6: fusion-channel adapter.list/fetch). The
+    # core is a pure read (no SeenStore, no UID cursor, no state writes);
+    # only the account fields are validated here, the credential ref
+    # resolves sidecar-side in imap_source.
     missing = missing_account_fields(params)
     if missing:
         raise RPCError(-32602, f"list_email missing fields: {','.join(missing)}")
-    return imap_source.list_email(params)
+    return asyncio.run(imap_source.list_email(params))
 
 
 def fetch_email_reply(params: dict) -> dict:
-    # Read-only single-message fetch. uid must be a positive int; an absent
-    # uid is an operational failure (-32000), not a validation one.
+    # Read-only single-message fetch (P6: fusion-channel adapter.fetch).
+    # uid must be a positive int; an absent uid is an operational failure
+    # (-32000), not a validation one.
     missing = missing_account_fields(params)
     if missing:
         raise RPCError(-32602, f"fetch_email missing fields: {','.join(missing)}")
     uid = params.get("uid")
     if isinstance(uid, bool) or not isinstance(uid, int) or uid <= 0:
         raise RPCError(-32602, f"fetch_email invalid uid: {uid!r}")
-    result = imap_source.fetch_email(params)
+    result = asyncio.run(imap_source.fetch_email(params))
     if result is None:
         raise RPCError(-32000, f"fetch_email: uid {uid} not found")
     return result
