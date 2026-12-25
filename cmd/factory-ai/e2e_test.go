@@ -236,22 +236,61 @@ func openStageState(t *testing.T, db *store.Store, projectID string) (string, st
 	return stage, state
 }
 
-// buildBinary compiles the factory-ai binary into a temp dir.
+var (
+	e2eBinaryOnce sync.Once
+	e2eBinaryDir  string
+	e2eBinaryPath string
+	e2eBinaryErr  error
+)
+
+func TestMain(m *testing.M) {
+	// macOS can hold the first execution of a newly written unsigned binary
+	// in dyld for more than ten seconds. Warm the immutable test binary once
+	// before readiness assertions; --version performs no business operation.
+	if err := buildE2EBinary(); err != nil {
+		panic(err)
+	}
+	warm := exec.Command(e2eBinaryPath, "--version")
+	if out, err := warm.CombinedOutput(); err != nil {
+		panic(fmt.Sprintf("warm test binary: %v\n%s", err, out))
+	}
+	code := m.Run()
+	if e2eBinaryDir != "" {
+		_ = os.RemoveAll(e2eBinaryDir)
+	}
+	os.Exit(code)
+}
+
+func buildE2EBinary() error {
+	e2eBinaryOnce.Do(func() {
+		_, thisFile, _, ok := runtime.Caller(0)
+		if !ok {
+			e2eBinaryErr = fmt.Errorf("locate test file via runtime.Caller")
+			return
+		}
+		var err error
+		e2eBinaryDir, err = os.MkdirTemp("", "factory-ai-e2e-bin-")
+		if err != nil {
+			e2eBinaryErr = fmt.Errorf("create binary temp dir: %w", err)
+			return
+		}
+		e2eBinaryPath = filepath.Join(e2eBinaryDir, "factory-ai-e2e")
+		cmd := exec.Command("go", "build", "-o", e2eBinaryPath, ".")
+		cmd.Dir = filepath.Dir(thisFile)
+		cmd.Env = os.Environ()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			e2eBinaryErr = fmt.Errorf("build binary: %w\n%s", err, out)
+		}
+	})
+	return e2eBinaryErr
+}
+
 func buildBinary(t *testing.T) string {
 	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate test file via runtime.Caller")
+	if err := buildE2EBinary(); err != nil {
+		t.Fatal(err)
 	}
-	pkgDir := filepath.Dir(thisFile)
-	bin := filepath.Join(t.TempDir(), "factory-ai-e2e")
-	cmd := exec.Command("go", "build", "-o", bin, ".")
-	cmd.Dir = pkgDir
-	cmd.Env = os.Environ()
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build binary: %v\n%s", err, out)
-	}
-	return bin
+	return e2eBinaryPath
 }
 
 // spawnServer starts one factory-ai process against the given roots, wires the
@@ -291,7 +330,8 @@ func spawnServer(t *testing.T, bin, dataDir, cfgRoot, sockPath, studioSock, logP
 		}
 	})
 	failf := func(format string, args ...any) {
-		t.Fatalf("%s\n%s", fmt.Sprintf(format, args...), logTail(t, logPath))
+		state, _ := exec.Command("ps", "-p", fmt.Sprint(cmd.Process.Pid), "-o", "pid,ppid,etime,time,%cpu,%mem,stat,command").CombinedOutput()
+		t.Fatalf("%s\n%s\nprocess state:\n%s", fmt.Sprintf(format, args...), logTail(t, logPath), state)
 	}
 	return cmd, exited, failf
 }

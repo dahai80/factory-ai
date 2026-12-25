@@ -1813,7 +1813,7 @@ func seedRunRow(t *testing.T, db *sql.DB, id, projectID, stage, status string) {
 func TestFinishRunIdempotent(t *testing.T) {
 	f := newFixture(t)
 	f.seedProject("proj-1", "active")
-	// Dead socket: the run_usage fetch inside recordCosts fails best-effort
+	// Dead socket: the run_usage fetch inside finishRunOnce fails best-effort
 	// and records a zero split, exactly what the cost-row count asserts on.
 	svc := f.newService(filepath.Join(t.TempDir(), "no.sock"))
 	seedRunRow(t, f.st.DB(), "run-1", "proj-1", "S0", statusRunning)

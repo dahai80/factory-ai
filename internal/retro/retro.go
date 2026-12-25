@@ -144,7 +144,7 @@ func (s *Service) buildForProject(q events.DBTX, projectID string) (Retro, error
 	if err := q.QueryRow("SELECT COALESCE(title, '') FROM leads WHERE id = ?", leadID).Scan(&title); err != nil {
 		return Retro{}, fmt.Errorf("retro: read lead title for project %s: %w", projectID, err)
 	}
-	price, hasPrice, err := s.apr.LatestApprovedPrice(projectID, quoteAction)
+	price, hasPrice, err := s.apr.LatestApprovedPriceWith(q, projectID, quoteAction)
 	if err != nil {
 		return Retro{}, fmt.Errorf("retro: read approved quote price for project %s: %w", projectID, err)
 	}

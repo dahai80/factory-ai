@@ -276,7 +276,28 @@ from `rates.yaml` (default `CNY`), and per-project cost sums
 (`tokens_in`/`tokens_out`/`est_cost`, dispatch cost only — no payment
 semantics). Implementation: `internal/rpc/finance.go`.
 
-## Boundaries
+## P5 settlement cutover (ownership -> fusion-identity)
+
+P5 (issue #21 leg, upstream dahai80/fusion-identity#137) retires the local
+ownership domain and settles it into the identity daemon's
+`/v1/ownership/declare` + `/v1/ownership/get`:
+
+- `internal/ownership` is now a thin HTTP client (`Client`): `Declare`
+  (monotonic epoch floor; identity 409 `epoch_below_floor` types to
+  `*EpochBelowFloorError` carrying the persisted floor) and `Get`
+  (structured `ownership_missing` returned as a normal result -- the
+  red-team defect fix: an undeclared resource never surfaces as `-32000`).
+- RPC: `ownership.declare {tenant_id, resource_type, resource_ref, epoch}`
+  and `ownership.get {resource_ref}` are the only ownership verbs; the
+  eleven lease-lifecycle verbs (`issue`/`renew`/`revoke`/`quarantine`/
+  `reset`/`begin_drain`/`authorize`/`cutover_*`/`rollback`) are unregistered
+  (`-32601`).
+- Wiring (main.go): `FUSION_IDENTITY_URL` (default
+  `http://127.0.0.1:11470`) + `FUSION_IDENTITY_SERVICE_TOKEN`; no token =
+  nil backend = the pinned `-32000` fail-closed error on both verbs.
+- The local ownership tables (migration 0014) are dormant -- no code reads
+  or writes them; dropping them is gated on the operator data migration to
+  identity (tracked in `docs/migration/platform-settlement.md`).
 
 ## Boundaries
 

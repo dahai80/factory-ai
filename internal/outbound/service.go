@@ -474,23 +474,38 @@ func (s *Service) List(projectID string) ([]map[string]any, error) {
 		return nil, fmt.Errorf("outbound.list: read delivery rows: %w", err)
 	}
 	defer rows.Close()
-	out := []map[string]any{}
+	type deliveryRow struct {
+		id, projectID, packageHash, channel, acceptedAt string
+	}
+	deliveries := []deliveryRow{}
 	for rows.Next() {
-		var id, projID, pkgHash, channel, acceptedAt string
-		if err := rows.Scan(&id, &projID, &pkgHash, &channel, &acceptedAt); err != nil {
+		var row deliveryRow
+		if err := rows.Scan(&row.id, &row.projectID, &row.packageHash, &row.channel, &row.acceptedAt); err != nil {
 			return nil, fmt.Errorf("outbound.list: scan delivery row: %w", err)
 		}
+		deliveries = append(deliveries, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("outbound.list: close delivery rows: %w", err)
+	}
+	// Enrichment runs only after the delivery cursor is closed. The write pool
+	// has one connection, so nested queries while rows is open would deadlock.
+	out := make([]map[string]any, 0, len(deliveries))
+	for _, row := range deliveries {
 		out = append(out, map[string]any{
-			"delivery_id":  id,
-			"project_id":   projID,
-			"package_hash": pkgHash,
-			"channel":      channel,
-			"accepted":     acceptedAt != "",
-			"sent":         s.deliverySent(id),
-			"approved":     s.deliveryApproved(projID),
+			"delivery_id":  row.id,
+			"project_id":   row.projectID,
+			"package_hash": row.packageHash,
+			"channel":      row.channel,
+			"accepted":     row.acceptedAt != "",
+			"sent":         s.deliverySent(row.id),
+			"approved":     s.deliveryApproved(row.projectID),
 		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // currentPackage resolves the project code and hashes

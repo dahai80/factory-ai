@@ -22,14 +22,23 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dahai80/factory-ai/internal/accesspolicy"
 	"github.com/dahai80/factory-ai/internal/approvals"
+	"github.com/dahai80/factory-ai/internal/commercial"
+	"github.com/dahai80/factory-ai/internal/compliance"
 	"github.com/dahai80/factory-ai/internal/config"
 	"github.com/dahai80/factory-ai/internal/connector"
 	"github.com/dahai80/factory-ai/internal/dispatch"
 	"github.com/dahai80/factory-ai/internal/events"
+	"github.com/dahai80/factory-ai/internal/evidence"
 	"github.com/dahai80/factory-ai/internal/gates"
 	"github.com/dahai80/factory-ai/internal/lead"
+	"github.com/dahai80/factory-ai/internal/ledger"
+	"github.com/dahai80/factory-ai/internal/operations"
 	"github.com/dahai80/factory-ai/internal/outbound"
+	"github.com/dahai80/factory-ai/internal/ownership"
+	"github.com/dahai80/factory-ai/internal/pilot"
+	"github.com/dahai80/factory-ai/internal/production"
 	"github.com/dahai80/factory-ai/internal/readiness"
 	"github.com/dahai80/factory-ai/internal/report"
 	"github.com/dahai80/factory-ai/internal/retro"
@@ -285,6 +294,49 @@ func wireReport(ctx context.Context, cfg *config.Config, configRoot, dataDir str
 	go reportTicker(ctx, rep, interval)
 }
 
+// wireCommercial wires the V2.2.1 commercial backends (plan Task 10): access
+// policy, commercial intents, production correlation, operations lifecycle,
+// compliance, evidence, ownership, ledger, pilot import, and business
+// reporting. Every method fails closed until this runs; a construction
+// failure is fatal because the commercial surface is the daemon's contract.
+// Ownership (P5 settlement) is the fusion-identity client: FUSION_IDENTITY_URL
+// (default http://127.0.0.1:11470) + FUSION_IDENTITY_SERVICE_TOKEN; without a
+// token the backend stays nil and the ownership RPCs fail closed.
+func wireCommercial(ctx context.Context, st *store.Store, configRoot, dataDir string, svc *rpc.Service) {
+	policies := accesspolicy.New(st)
+	comm := commercial.New(st, policies)
+	prod := production.New(st)
+	compScanner, err := compliance.NewScanner("")
+	if err != nil {
+		log.Fatalf("factory-ai: compliance scanner: %v", err)
+	}
+	comp := compliance.NewService(st, compScanner)
+	ev := evidence.New(filepath.Join(dataDir, "evidence"), st)
+	var own *ownership.Client
+	identityURL := os.Getenv("FUSION_IDENTITY_URL")
+	if identityURL == "" {
+		identityURL = "http://127.0.0.1:11470"
+	}
+	if token := os.Getenv("FUSION_IDENTITY_SERVICE_TOKEN"); token != "" {
+		own = ownership.NewClient(identityURL, token)
+		log.Printf("factory-ai: ownership settled to fusion-identity url=%s", identityURL)
+	} else {
+		log.Printf("factory-ai: ownership backend absent: FUSION_IDENTITY_SERVICE_TOKEN not set (ownership RPCs fail closed)")
+	}
+	// Operations preflight compares the latest compliance pass atomically
+	// (contract 05); the guard is the compliance service itself.
+	ops := operations.New(st, comm, prod, comp)
+	led := ledger.New(st)
+	pil := pilot.New(st)
+	biz := report.NewBusiness(st)
+	svc.SetCommercialBackends(rpc.CommercialBackends{
+		Policies: policies, Commercial: comm, Production: prod, Operations: ops,
+		Compliance: comp, Evidence: ev,
+		Ownership: own, Ledger: led, Pilot: pil, Business: biz,
+	})
+	log.Printf("factory-ai: commercial backends wired dir=%s", dataDir)
+}
+
 // reportTicker builds one report per interval until shutdown. A build
 // refusal (red-line) or failure is logged loudly and retried on the next
 // tick — never fatal, never silently dropped.
@@ -416,6 +468,7 @@ func main() {
 
 	wireSidecar(ctx, cfg, configRoot, dir, leads, rds, ob, svc)
 	wireReport(ctx, cfg, configRoot, dir, st, evlog, svc)
+	wireCommercial(ctx, st, configRoot, dir, svc)
 
 	// Platform connector (M2 task 9, dormant v1): the poller no-ops without
 	// credentials (single log line, no goroutine) and shares the lead

@@ -22,6 +22,7 @@ const idRandomBytes = 16
 // event atomically with the state change it records.
 type DBTX interface {
 	Exec(query string, args ...any) (sql.Result, error)
+	Query(query string, args ...any) (*sql.Rows, error)
 	QueryRow(query string, args ...any) *sql.Row
 }
 
