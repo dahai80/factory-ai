@@ -35,7 +35,7 @@ type CommercialBackends struct {
 	Commercial *commercial.Service
 	Production *production.Service
 	Operations *operations.Service
-	Compliance *compliance.Service
+	Compliance *compliance.Client
 	Evidence   *evidence.Store
 	Ownership  *ownership.Client
 	Commerce   *commerce.Client
@@ -51,7 +51,7 @@ var (
 	errNoCommercial = &rpcError{codeServer, "commercial service not initialized"}
 	errNoProduction = &rpcError{codeServer, "production service not initialized"}
 	errNoOperations = &rpcError{codeServer, "operations service not initialized"}
-	errNoCompliance = &rpcError{codeServer, "compliance service not initialized"}
+	errNoCompliance = &rpcError{codeServer, "compliance backend not initialized (fusion-guard client absent: set FUSION_GUARD_SOCK)"}
 	errNoEvidence   = &rpcError{codeServer, "evidence store not initialized"}
 	errNoOwnership  = &rpcError{codeServer, "ownership backend not initialized (fusion-identity client absent: set FUSION_IDENTITY_SERVICE_TOKEN)"}
 	errNoCommerce   = &rpcError{codeServer, "commerce backend not initialized (fusion-commerce client absent: set FUSION_COMMERCE_TOKEN)"}
@@ -495,8 +495,8 @@ func (s *Service) complianceScan(params json.RawMessage) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
-	// Persisting scan: the verdict lands in compliance_scan so approve can
-	// only honor decisions a real server-side scan produced.
+	// Persisting scan: the guard persists the verdict guard-side so approve
+	// can only honor decisions a real server-side scan produced.
 	return b.Compliance.Scan(ctx, req)
 }
 

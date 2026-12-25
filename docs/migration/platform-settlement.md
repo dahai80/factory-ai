@@ -27,10 +27,26 @@ differential fuzz against an independent port of THIS repo's internal/compliance
 fg-ipc/fg-store/pyo3, v0.2.0-rc.19). Upstream acceptance comments posted on all
 of the above.
 
-Consumer cutovers still pending in this repo: P2 internal/compliance ->
-guard scan API (guard daemon UDS, fg-pyo3 for the Python side), P3
+Consumer cutovers still pending in this repo: P3
 approvals -> harness gates adapter (now unblocked by #477/#479),
 P6 email sidecar -> channel, P7 cowork/gateway decouple.
+
+## P2 — DONE (2026-12-25)
+
+`internal/compliance` rewritten as the fusion-guard UDS client
+(dahai80/fusion-guard#62): `Scan`/`Approve`/`Recheck`/`LatestPass` over the
+guard daemon's `guard.compliance.*` newline-framed JSON-RPC surface
+(peercred auth + per-call tenant authorization, no token). The local
+scanner/rules engine (scan.go/patterns.go/artifacts.go/rules_v1.json/
+review.go) is DELETED — the guard ships the byte-identical rules_v1 and
+persists verdicts guard-side. Wire shapes are field-for-field the
+pre-cutover compliance.* RPC contract; guard denials (`-32012`) map chained
+to `ErrNoValidPass` (fail closed). Wiring is socket-presence based:
+`FUSION_GUARD_SOCK` (default `/tmp/fusion-guard.sock`), nil backend (true
+nil interface, not a nil pointer in an interface) when the socket is absent.
+The local compliance tables (migration 0019) are dormant; the guard owns
+persistence. A shared stub-guard test daemon lives in
+`internal/compliance/testguard`.
 
 ## P5 — DONE (2026-12-25)
 
@@ -79,7 +95,7 @@ list below.
 | Item | Trigger |
 |---|---|
 | `internal/evidence/*` | P1 cutover: fusion-evidence live |
-| `internal/compliance/*` | P2 cutover: fusion-guard scan API |
+| compliance tables (migration 0019, dormant) | guard-side retention confirmed, operator data migration |
 | `internal/approvals/*` | P3 cutover: harness gates (adapter remains) |
 | ledger non-commission verbs | upstream pool/settle/FX/payment-facts surface exists |
 | ownership tables (migration 0014, dormant) | operator data migration to identity completes |

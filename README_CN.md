@@ -678,13 +678,18 @@ USD-minor 预算台账、试点工时导入与业务报表。在 M0-M4 方法集
   策略 action 查询，`operation.action` 列见迁移 0020 —— `action_key`
   内嵌 intent id）；dispatch 要求已验证的生产能力；reconciliation 凭
   machine-stop 证据一次性结算；审阅窗口到期进入升级。
-- **外发合规**（`compliance.scan` / `approve` / `recheck`）：确定性
-  Tier-1 扫描器（本地化金额解析、槽位差异、联系方式模式、归档限制）加
-  可选 Tier-2 模型钩子（只能新增 review 提示）。扫描结果持久化
-  （`compliance_scan`，迁移 0019）；approve 只承认与已持久化服务端扫描
-  匹配的决策（decision + policy/rules 版本一致）—— 客户端提交的裁决
-  永不被信任。artifacts 在 `scan` 与 `recheck` 上均以 base64
-  `content_b64` 传输；nil 内容 artifact 被拒绝（`ErrInvalidScan`）。
+- **外发合规**（`compliance.scan` / `approve` / `recheck`，P2 结算切换）：
+  fusion-guard 守护进程 `guard.compliance.scan/approve/recheck/latest_pass`
+  之上的薄适配层（确定性 Tier-1 扫描器 + rules_v1 由 guard 携带，裁决在
+  guard 侧持久化）。本地扫描器/规则引擎随切换退役 —— wire shape 与切换前
+  逐字段一致（artifacts 在 `scan` 与 `recheck` 上均以 base64 `content_b64`
+  传输；nil 内容 artifact 被拒绝）。approve 只承认与 guard 侧已持久化
+  服务端扫描匹配的决策 —— 客户端提交的裁决永不被信任。guard 拒绝以类型化
+  `-32012` 映射链到 `ErrNoValidPass`（fail-closed）。接线：
+  `FUSION_GUARD_SOCK`（默认 `/tmp/fusion-guard.sock`）；仅当 socket 存在时
+  才接线 backend，否则 compliance RPC 全部 fail-closed。鉴权为 guard 的
+  peercred（同 uid）+ 逐调用租户授权。operations preflight（`LatestPass`）
+  走同一 guard 面。
 - **证据**（`evidence.publish` / `evidence.recover`）：`<data>/evidence`
   下按 sha256 寻址的 blob 存储，摘要不匹配即隔离；operations 与结算引用
   的就是这些 evidence。

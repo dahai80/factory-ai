@@ -4,3 +4,4 @@ bin/
 logs/
 __pycache__/
 *.pyc
+factory-ai

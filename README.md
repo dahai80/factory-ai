@@ -774,14 +774,21 @@ message) until its backend is wired — the daemon main wires all of them.
   id), dispatch requires verified production capability, reconciliation
   settles once with machine-stop evidence, review windows expire into
   escalations.
-- **Outbound compliance** (`compliance.scan` / `approve` / `recheck`):
-  deterministic Tier-1 scanner (locale amount parsing, slot diffs, contact
-  patterns, archive limits) plus an optional Tier-2 model hook that can only
-  add review prompts. Scans persist their verdicts (`compliance_scan`,
-  migration 0019); approve only honors a decision that matches a persisted
-  server-side scan (decision + policy/rules versions) — a client-presented
-  verdict is never trusted. Artifacts travel as base64 `content_b64` on both
-  `scan` and `recheck`; nil-content artifacts are rejected (`ErrInvalidScan`).
+- **Outbound compliance** (`compliance.scan` / `approve` / `recheck`, P2
+  settlement): a thin adapter over the fusion-guard daemon's
+  `guard.compliance.scan/approve/recheck/latest_pass` surface (deterministic
+  Tier-1 scanner + rules_v1 shipped by the guard, verdicts persisted
+  guard-side). The local scanner/rules engine retired with the cutover — the
+  wire shapes are field-for-field the pre-cutover contract (artifacts travel
+  as base64 `content_b64` on both `scan` and `recheck`; nil-content
+  artifacts are rejected). Approve only honors a decision that matches the
+  guard-persisted server-side scan; a client-presented verdict is never
+  trusted. Guard denials surface as the typed `-32012` mapping chained to
+  `ErrNoValidPass` (fail closed). Wiring: `FUSION_GUARD_SOCK` (default
+  `/tmp/fusion-guard.sock`); the backend wires only when the socket exists,
+  otherwise the compliance RPCs fail closed. Auth is the guard's peercred
+  check (same uid) plus per-call tenant authorization. Operations preflight
+  (`LatestPass`) rides the same guard surface.
 - **Evidence** (`evidence.publish` / `evidence.recover`): content-addressed
   sha256 blob store under `<data>/evidence` with quarantine on digest
   mismatch; evidence refs are what operations and reconciliations cite.

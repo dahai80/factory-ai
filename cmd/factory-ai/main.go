@@ -307,11 +307,21 @@ func wireCommercial(ctx context.Context, st *store.Store, configRoot, dataDir st
 	policies := accesspolicy.New(st)
 	comm := commercial.New(st, policies)
 	prod := production.New(st)
-	compScanner, err := compliance.NewScanner("")
-	if err != nil {
-		log.Fatalf("factory-ai: compliance scanner: %v", err)
+	// Compliance (P2 settlement) is the fusion-guard client: the guard
+	// daemon's guard.compliance.* surface (peercred auth, no token). The
+	// backend wires when FUSION_GUARD_SOCK is set or the default socket
+	// exists; otherwise compliance RPCs fail closed.
+	guardSock := os.Getenv("FUSION_GUARD_SOCK")
+	if guardSock == "" {
+		guardSock = "/tmp/fusion-guard.sock"
 	}
-	comp := compliance.NewService(st, compScanner)
+	var comp *compliance.Client
+	if _, err := os.Stat(guardSock); err == nil {
+		comp = compliance.NewClient(guardSock)
+		log.Printf("factory-ai: compliance settled to fusion-guard sock=%s", guardSock)
+	} else {
+		log.Printf("factory-ai: compliance backend absent: guard socket %s not found (compliance RPCs fail closed)", guardSock)
+	}
 	ev := evidence.New(filepath.Join(dataDir, "evidence"), st)
 	var own *ownership.Client
 	identityURL := os.Getenv("FUSION_IDENTITY_URL")
@@ -340,8 +350,14 @@ func wireCommercial(ctx context.Context, st *store.Store, configRoot, dataDir st
 		log.Printf("factory-ai: commerce backend absent: FUSION_COMMERCE_TOKEN not set (commission RPCs fail closed)")
 	}
 	// Operations preflight compares the latest compliance pass atomically
-	// (contract 05); the guard is the compliance service itself.
-	ops := operations.New(st, comm, prod, comp)
+	// (contract 05); the guard is the compliance client itself. Keep the
+	// nil-interface contract: a nil *compliance.Client inside a non-nil
+	// interface would defeat every != nil fail-closed check.
+	var guard compliance.Guard
+	if comp != nil {
+		guard = comp
+	}
+	ops := operations.New(st, comm, prod, guard)
 	led := ledger.New(st)
 	pil := pilot.New(st)
 	biz := report.NewBusiness(st)
