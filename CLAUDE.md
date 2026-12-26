@@ -51,7 +51,7 @@ Historical plan/spec docs above keep their original `bizplane` filenames; they l
 | `internal/retro` | Quote-vs-actual retro (M3a): S2 `retro.note`, fail-closed archive artifact + `retro.recorded`, `retro.get` |
 | `internal/readiness` | P1-P5 probes (config incl. email leg, template, team binding, outbound dry-run, platform source) |
 | `internal/seed` | First-start config seeding: writes embedded template configs into a FRESH config root (additive only — never reads/overwrites an existing file); PyPI/Homebrew installs ship no config dir, so seeding keeps the fail-closed startup from dead-ending |
-| `internal/rpc` | UDS JSON-RPC 2.0 server (newline-delimited, serial per connection); methods split across `service.go` + `source.go`/`rules.go`/`outbound_config.go`/`team.go`; `rpc.hello` binding `{name:"factory-ai", version:"0.1.0"}` is controller-binding |
+| `internal/rpc` | UDS JSON-RPC 2.0 server (newline-delimited, serial per connection) + the loopback TCP HTTP control plane (`http.go`: one request per POST, same method surface and error codes, default `127.0.0.1:11519`, settlement P7); methods split across `service.go` + `source.go`/`rules.go`/`outbound_config.go`/`team.go`; `rpc.hello` binding `{name:"factory-ai", version:"0.1.0"}` is controller-binding |
 | `scripts/start.sh` | Lifecycle `start/stop/status/restart`; pid + log under `<dir>/logs/` |
 | `packaging/` | Release packaging: `pyproject.toml` + `build-wheel.sh` + `launcher.py` (per-platform PyPI wheels wrapping the Go binary; `factory-ai` console script pins `FUSION_FACTORY_AI_SIDECAR_PYTHON`) and `homebrew/factory-ai.rb` (tap formula, tarball sha256-stamped) |
 | `scripts/backup.sh` / `restore.sh` / `verify-restore.sh` | DR drill (M3a): online VACUUM INTO snapshot + manifest, manifest-verified restore with live-root guard (exit 2 without `--allow-live`), restore proof (manifest re-check + `config.validate` + full event hash-chain replay, "VERIFY OK <n>") |
@@ -422,6 +422,22 @@ full MIME, readonly BODY.PEEK, one stateless session per call):
   FULL ref, so `factory-ai-*` refs double that segment; tests now derive
   names via `env_var_for_ref`.
 
+## P7 TCP control plane (issue #27)
+
+The daemon now serves the JSON-RPC surface over TWO transports: the primary
+UDS newline protocol (unchanged) and a supplementary **loopback TCP HTTP
+control plane** (default `127.0.0.1:11519`, registered in the monorepo
+port-registry business segment). Semantics: one JSON-RPC 2.0 request per
+HTTP `POST` body (`Content-Type: application/json` reply, always HTTP 200
+for JSON-RPC envelopes — the numeric error code is the fail-visible signal),
+non-POST is `405` with `Allow: POST`, request bodies are capped at 1 MiB
+(`413`), and `rpc.ListenHTTP` refuses any non-loopback bind (the plane
+carries the same authority as the UDS — no additional auth beyond host
+reachability). `--http-addr off` / `FUSION_FACTORY_AI_HTTP_ADDR=off`
+disables the TCP plane for UDS-only deployments. The gateway registration
+leg (routing `:11432` consumers to the daemon) and the console direct-dial
+retirement consume this surface and are tracked downstream.
+
 ## Boundaries
 
 - Standalone repo — never import public fusion repos; no third-party
@@ -429,7 +445,11 @@ full MIME, readonly BODY.PEEK, one stateless session per call):
   explicit approval.
 - cgo-free: no `mattn/go-sqlite3` (or any cgo dependency) anywhere — keeps
   cross-compilation working.
-- UDS only: no TCP listener, no port claim in
+- Primary transport UDS; one supplementary loopback TCP HTTP control plane
+  (settlement P7, issue #27): same JSON-RPC method surface and error codes
+  over POST, default `127.0.0.1:11519` (`--http-addr` /
+  `FUSION_FACTORY_AI_HTTP_ADDR`, `off` disables), loopback bind enforced in
+  `rpc.ListenHTTP`, port registered in
   `~/fusion/architecture/port-registry.yaml` (validated by
   `python ~/fusion/scripts/check-ports.py` from the fusion monorepo).
 - Fail-closed everywhere: missing/invalid config aborts startup with a

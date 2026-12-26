@@ -65,6 +65,26 @@ to `<dir>/logs/`):
 ./scripts/start.sh start | stop | status | restart
 ```
 
+## TCP control plane (P7)
+
+Besides the primary UDS JSON-RPC surface, the daemon serves the **same method
+surface and numeric error codes** over a loopback-only TCP HTTP listener
+(`127.0.0.1:11519`, settlement P7 / issue #27): one JSON-RPC 2.0 request per
+HTTP `POST` body, one response per reply. Non-POST is `405`; JSON-RPC errors
+ride HTTP `200` with the error object (the numeric code is the fail-visible
+signal, identical to the UDS protocol). Requests are capped at 1 MiB.
+
+```bash
+curl -s -X POST http://127.0.0.1:11519/ -d '{"jsonrpc":"2.0","id":1,"method":"rpc.hello","params":{}}'
+```
+
+The bind is enforced loopback (`rpc.ListenHTTP` refuses an empty host,
+`0.0.0.0`, or any non-loopback address — the plane carries the same authority
+as the UDS and is never reachable off-host). `--http-addr off` (or
+`FUSION_FACTORY_AI_HTTP_ADDR=off`) disables the TCP plane for UDS-only
+deployments. Port 11519 is registered in the monorepo
+`architecture/port-registry.yaml` (business segment).
+
 ## Install (PyPI / Homebrew)
 
 Prebuilt releases ship through two channels; both resolve the sidecar
@@ -91,6 +111,7 @@ the tap formula.
 | `--dir` | `~/.fusion/factory-ai` | flag > `FUSION_FACTORY_AI_DIR` > default |
 | `--config-root` | `<dir>/config` | flag > default (`scripts/start.sh` passes it from `FUSION_FACTORY_AI_CONFIG_ROOT` when set) |
 | `--socket` | `<dir>/factory-ai.sock` | flag > derived (stale socket removed on start) |
+| `--http-addr` | `127.0.0.1:11519` | flag > `FUSION_FACTORY_AI_HTTP_ADDR` > default; the literal value `off` disables the TCP plane |
 | `--studio-sock` | `/tmp/fusion-studio.sock` | flag > `FUSION_STUDIO_SOCKET` > default |
 
 Environment variables understood:
@@ -98,8 +119,9 @@ Environment variables understood:
 - `FUSION_FACTORY_AI_DIR` — data root override (flag `--dir` wins when set)
 - `FUSION_FACTORY_AI_CONFIG_ROOT` — consumed by `scripts/start.sh`, forwarded as `--config-root`
 - `FUSION_STUDIO_SOCKET` — agent-studio UDS path override (used by the P3 readiness probe)
+- `FUSION_FACTORY_AI_HTTP_ADDR` — loopback TCP control-plane address override (flag `--http-addr` wins when set; `off` disables)
 
-Shutdown: `SIGTERM`/`SIGINT` close the listener, drain the serve loop, close
+Shutdown: `SIGTERM`/`SIGINT` close the listeners, drain the serve loops, close
 the store, and remove the socket file.
 
 ## Config root layout
