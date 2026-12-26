@@ -323,7 +323,18 @@ func wireCommercial(ctx context.Context, st *store.Store, configRoot, dataDir st
 	} else {
 		log.Printf("factory-ai: compliance backend absent: guard socket %s not found (compliance RPCs fail closed)", guardSock)
 	}
-	ev := evidence.New(filepath.Join(dataDir, "evidence"), st)
+	// P1 settlement cutover (dahai80/fusion-evidence#2/#4): when the
+	// fusion-evidence daemon socket is configured, the blob-store authority
+	// moves there; otherwise the local store stays (gated deletion — the
+	// legacy path retires only once the remote path is proven in deploy).
+	var ev evidence.Backend
+	if evSock := os.Getenv("FUSION_EVIDENCE_SOCK"); evSock != "" {
+		ev = &evidence.RemoteStore{SockPath: evSock, TokenFile: os.Getenv("FUSION_EVIDENCE_TOKEN_FILE")}
+		log.Printf("factory-ai: evidence settled to fusion-evidence sock=%s", evSock)
+	} else {
+		ev = evidence.New(filepath.Join(dataDir, "evidence"), st)
+		log.Printf("factory-ai: evidence store local (FUSION_EVIDENCE_SOCK unset; legacy path)")
+	}
 	var own *ownership.Client
 	identityURL := os.Getenv("FUSION_IDENTITY_URL")
 	if identityURL == "" {
