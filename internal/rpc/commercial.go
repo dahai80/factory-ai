@@ -36,7 +36,7 @@ type CommercialBackends struct {
 	Production *production.Service
 	Operations *operations.Service
 	Compliance *compliance.Client
-	Evidence   *evidence.Store
+	Evidence   evidence.Backend
 	Ownership  *ownership.Client
 	Commerce   *commerce.Client
 	Ledger     *ledger.Ledger
