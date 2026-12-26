@@ -61,6 +61,23 @@ go test ./...                                    # 单元 + e2e 冒烟测试
 ./scripts/start.sh start | stop | status | restart
 ```
 
+## TCP 控制面（P7）
+
+除主 UDS JSON-RPC 通道外，守护进程还在仅回环绑定的 TCP HTTP 监听上提供
+**相同的方法面与数字错误码**（`127.0.0.1:11519`，settlement P7 / issue #27）：
+每个 HTTP `POST` body 承载一个 JSON-RPC 2.0 请求，返回一个响应。非 POST 一律
+`405`；JSON-RPC 错误以 HTTP `200` + error 对象返回（数字错误码即失败可见信号，
+与 UDS 协议完全一致）。请求体上限 1 MiB。
+
+```bash
+curl -s -X POST http://127.0.0.1:11519/ -d '{"jsonrpc":"2.0","id":1,"method":"rpc.hello","params":{}}'
+```
+
+绑定强制回环（`rpc.ListenHTTP` 拒绝空 host、`0.0.0.0` 及一切非回环地址——
+该控制面与 UDS 同等权限，绝不可被主机外访问）。`--http-addr off`（或
+`FUSION_FACTORY_AI_HTTP_ADDR=off`）可禁用 TCP 面，仅保留 UDS 部署。端口
+11519 已登记于 monorepo `architecture/port-registry.yaml`（business 段）。
+
 ## 安装（PyPI / Homebrew）
 
 预编译发布走两个渠道，均自动解析 sidecar 解释器：
@@ -85,6 +102,7 @@ tap formula。
 | `--dir` | `~/.fusion/factory-ai` | flag > `FUSION_FACTORY_AI_DIR` > 默认 |
 | `--config-root` | `<dir>/config` | flag > 默认（`scripts/start.sh` 设置了 `FUSION_FACTORY_AI_CONFIG_ROOT` 时读取并转发） |
 | `--socket` | `<dir>/factory-ai.sock` | flag > 派生（启动时清理残留 socket 文件） |
+| `--http-addr` | `127.0.0.1:11519` | flag > `FUSION_FACTORY_AI_HTTP_ADDR` > 默认；字面值 `off` 禁用 TCP 面 |
 | `--studio-sock` | `/tmp/fusion-studio.sock` | flag > `FUSION_STUDIO_SOCKET` > 默认 |
 
 识别的环境变量：
@@ -92,6 +110,7 @@ tap formula。
 - `FUSION_FACTORY_AI_DIR` — 数据根覆盖（`--dir` flag 存在时优先）
 - `FUSION_FACTORY_AI_CONFIG_ROOT` — 由 `scripts/start.sh` 消费，转发为 `--config-root`
 - `FUSION_STUDIO_SOCKET` — agent-studio UDS 路径覆盖（P3 就绪探针使用）
+- `FUSION_FACTORY_AI_HTTP_ADDR` — 回环 TCP 控制面地址覆盖（`--http-addr` flag 存在时优先；`off` 禁用）
 
 退出：`SIGTERM`/`SIGINT` 会关闭监听、排空 serve 循环、关闭存储并删除
 socket 文件。

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -56,6 +57,12 @@ import (
 const (
 	dbFilename   = "factory-ai.db"
 	sockFilename = "factory-ai.sock"
+
+	// defaultHTTPAddr is the loopback TCP control-plane bind (settlement
+	// P7, issue #27): registered in the monorepo port-registry.yaml
+	// (11500-11599 business segment). Loopback-only by construction —
+	// rpc.ListenHTTP refuses any non-loopback bind.
+	defaultHTTPAddr = "127.0.0.1:11519"
 
 	// daemonVersion is stamped by the release workflow via -ldflags and
 	// printed by --version (the Homebrew formula's test block uses it).
@@ -430,6 +437,7 @@ func main() {
 	dirFlag := flag.String("dir", "", "data root directory (overrides FUSION_FACTORY_AI_DIR)")
 	configRootFlag := flag.String("config-root", "", "configuration root directory (empty = <dir>/config)")
 	socketFlag := flag.String("socket", "", "UDS path override (empty = <dir>/factory-ai.sock)")
+	httpAddrFlag := flag.String("http-addr", "", "loopback TCP control-plane address (default 127.0.0.1:11519; FUSION_FACTORY_AI_HTTP_ADDR overrides the default; the literal value off disables the TCP plane for UDS-only deployments)")
 	versionFlag := flag.Bool("version", false, "print the daemon version and exit")
 	studioSockFlag := flag.String("studio-sock", "", "agent-studio UDS path (empty = FUSION_STUDIO_SOCKET or /tmp/fusion-studio.sock)")
 	flag.Parse()
@@ -449,8 +457,16 @@ func main() {
 	sockPath := resolveSocketPath(*socketFlag, dir)
 	studioSock := resolveStudioSock(*studioSockFlag)
 	dbPath := filepath.Join(dir, dbFilename)
-	log.Printf("factory-ai: starting dir=%s config_root=%s socket=%s studio_sock=%s db=%s",
-		dir, configRoot, sockPath, studioSock, dbPath)
+	httpAddr := *httpAddrFlag
+	if httpAddr == "" && os.Getenv("FUSION_FACTORY_AI_HTTP_ADDR") != "" {
+		httpAddr = os.Getenv("FUSION_FACTORY_AI_HTTP_ADDR")
+	}
+	if httpAddr == "" {
+		httpAddr = defaultHTTPAddr
+	}
+	httpDisabled := httpAddr == "off"
+	log.Printf("factory-ai: starting dir=%s config_root=%s socket=%s studio_sock=%s db=%s http=%s",
+		dir, configRoot, sockPath, studioSock, dbPath, httpAddr)
 
 	// First-run bootstrap: write the default template set into a fresh
 	// config root (additive only — deployed files are never overwritten).
@@ -552,6 +568,24 @@ func main() {
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- svc.Serve(ln) }()
 
+	// TCP HTTP control plane (settlement P7, issue #27): same JSON-RPC
+	// method surface over POST, loopback bind enforced by rpc.ListenHTTP.
+	// --http-addr off / FUSION_FACTORY_AI_HTTP_ADDR=off disables it
+	// (UDS-only deployments).
+	httpSrv := &http.Server{Handler: rpc.HTTPHandler(svc), ReadHeaderTimeout: 10 * time.Second}
+	httpErr := make(chan error, 1)
+	if httpDisabled {
+		go func() { httpErr <- nil }()
+	} else {
+		httpLn, err := rpc.ListenHTTP(httpAddr)
+		if err != nil {
+			_ = ln.Close()
+			_ = st.Close()
+			log.Fatalf("factory-ai: open http control plane: %v", err)
+		}
+		go func() { httpErr <- httpSrv.Serve(httpLn) }()
+	}
+
 	var runErr error
 	select {
 	case err := <-serveErr:
@@ -559,19 +593,28 @@ func main() {
 			log.Printf("factory-ai: serve terminated with error: %v", err)
 			runErr = err
 		}
+	case err := <-httpErr:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("factory-ai: http control plane terminated with error: %v", err)
+			runErr = err
+		}
 	case <-ctx.Done():
-		log.Printf("factory-ai: shutdown signal received, closing listener")
+		log.Printf("factory-ai: shutdown signal received, closing listeners")
 	}
 	stop()
 	if err := ln.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 		log.Printf("factory-ai: close listener: %v", err)
 	}
+	if err := httpSrv.Close(); err != nil && !errors.Is(err, http.ErrServerClosed) && !httpDisabled {
+		log.Printf("factory-ai: close http control plane: %v", err)
+	}
 	if runErr == nil {
-		// Signal-initiated shutdown: wait for the serve loop to exit.
+		// Signal-initiated shutdown: wait for both serve loops to exit.
 		if err := <-serveErr; err != nil {
 			log.Printf("factory-ai: serve returned error during shutdown: %v", err)
 			runErr = err
 		}
+		<-httpErr
 	}
 	if err := st.Close(); err != nil {
 		log.Printf("factory-ai: close store: %v", err)

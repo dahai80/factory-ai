@@ -299,7 +299,10 @@ func buildBinary(t *testing.T) string {
 func spawnServer(t *testing.T, bin, dataDir, cfgRoot, sockPath, studioSock, logPath string) (*exec.Cmd, chan error, func(string, ...any)) {
 	t.Helper()
 	cmd := exec.Command(bin, "--dir", dataDir, "--config-root", cfgRoot,
-		"--socket", sockPath, "--studio-sock", studioSock)
+		"--socket", sockPath, "--studio-sock", studioSock,
+		// Ephemeral loopback port: the TCP control plane (issue #27) must
+		// never collide with a live daemon or a parallel e2e run.
+		"--http-addr", "127.0.0.1:0")
 	cmd.Env = os.Environ()
 	logFile, err := os.Create(logPath)
 	if err != nil {
