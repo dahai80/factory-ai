@@ -41,6 +41,13 @@ func HTTPHandler(s *Service) http.Handler {
 			http.Error(w, "factory-ai: request body exceeds 1 MiB", http.StatusRequestEntityTooLarge)
 			return
 		}
+		// Factory stage REST surface (issue #30): cowork factory_ring live
+		// mode posts /v1/factory/stages/{stage}; everything else stays the
+		// raw JSON-RPC plane. Both re-enter the same processLine path.
+		if path := r.URL.Path; strings.HasPrefix(path, factoryStagePathPrefix) {
+			handleFactoryStage(s, w, strings.TrimPrefix(path, factoryStagePathPrefix), body)
+			return
+		}
 		resp := s.processLine(body)
 		out, merr := json.Marshal(resp)
 		if merr != nil {

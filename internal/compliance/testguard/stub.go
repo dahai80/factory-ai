@@ -147,6 +147,23 @@ func (s *Stub) handle(line string) []byte {
 			return errResp(req.ID, code, msg)
 		}
 		return okResp(req.ID, v)
+	case "guard.admit.material":
+		// Rules-light mirror of fg-compliance::admit_material: kindless or
+		// non-acquisition kinds admit; acquisition facts without model_scope
+		// block unknown_scope; no_llm blocks; anything else admits.
+		kind, _ := params["kind"].(string)
+		facts, _ := params["facts"].(map[string]any)
+		dec := map[string]any{"decision": "admitted"}
+		if kind == "" || kind == "acquisition" {
+			scope, _ := facts["model_scope"].(string)
+			switch scope {
+			case "":
+				dec = map[string]any{"decision": "blocked_scope", "reason": "unknown_scope"}
+			case "no_llm":
+				dec = map[string]any{"decision": "blocked_scope", "reason": "no_llm"}
+			}
+		}
+		return okResp(req.ID, dec)
 	default:
 		return errResp(req.ID, -32601, "method not found")
 	}

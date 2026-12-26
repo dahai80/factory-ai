@@ -85,6 +85,29 @@ as the UDS and is never reachable off-host). `--http-addr off` (or
 deployments. Port 11519 is registered in the monorepo
 `architecture/port-registry.yaml` (business segment).
 
+## Factory stage surface (live source for cowork factory_ring)
+
+The TCP plane also serves a small REST translation layer at
+`POST /v1/factory/stages/{stage}` (issue #30): the cowork `factory_ring`
+template's live mode posts `{"payload": {...}}` there and treats any non-2xx
+as a fail-visible stage error. The adapter is a pure translation layer — every
+request is re-issued internally as the mapped JSON-RPC method, so validation,
+fail-closed semantics, and error codes are the daemon's own:
+
+| Stage | Mapping |
+| --- | --- |
+| `scout` | `lead.list` (read-only; ingestion stays with the email poller) |
+| `admit` | guard daemon `guard.admit.material` proxy (blocked_scope = 422); typed refusal when no guard backend is wired |
+| `bid` / `build` / `deliver` / `accept` | `run.dispatch` stage `S1`/`S2`/`S3`/`S4` (payload `project_id` required) |
+| `watch` | `project.get` (payload `project_id`) or `project.list` |
+
+Unknown stages are 404; bad bodies 400; JSON-RPC `-32602`/`-32601` map to 422,
+`-32000` to 409. Point the ring at the plane directly
+(`FUSION_FACTORY_API_URL=http://127.0.0.1:11519` — the plane is loopback-only
+and needs no credential; the cowork node sends none). The state machine is
+never advanced by the adapter: `project.transition` stays the only mutation
+path into it.
+
 ## Install (PyPI / Homebrew)
 
 Prebuilt releases ship through two channels; both resolve the sidecar
