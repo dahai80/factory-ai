@@ -51,7 +51,7 @@ Historical plan/spec docs above keep their original `bizplane` filenames; they l
 | `internal/retro` | Quote-vs-actual retro (M3a): S2 `retro.note`, fail-closed archive artifact + `retro.recorded`, `retro.get` |
 | `internal/readiness` | P1-P5 probes (config incl. email leg, template, team binding, outbound dry-run, platform source) |
 | `internal/seed` | First-start config seeding: writes embedded template configs into a FRESH config root (additive only — never reads/overwrites an existing file); PyPI/Homebrew installs ship no config dir, so seeding keeps the fail-closed startup from dead-ending |
-| `internal/rpc` | UDS JSON-RPC 2.0 server (newline-delimited, serial per connection) + the loopback TCP HTTP control plane (`http.go`: one request per POST, same method surface and error codes, default `127.0.0.1:11519`, settlement P7); methods split across `service.go` + `source.go`/`rules.go`/`outbound_config.go`/`team.go`; `rpc.hello` binding `{name:"factory-ai", version:"0.1.0"}` is controller-binding |
+| `internal/rpc` | UDS JSON-RPC 2.0 server (newline-delimited, serial per connection) + the loopback TCP HTTP control plane (`http.go`: one request per POST, same method surface and error codes, default `127.0.0.1:11519`, settlement P7); methods split across `service.go` + `source.go`/`rules.go`/`outbound_config.go`/`team.go`; `rpc.hello` binding `{name:"factory-ai", version:"0.1.0"}` is controller-binding; `factorystages.go` adds `/v1/factory/stages/{stage}` — a pure translation layer for the cowork factory_ring live mode (issue #30): scout=lead.list, admit=guard.admit.material proxy, bid/build/deliver/accept=run.dispatch S1..S4, watch=project.get/list; never advances the state machine |
 | `scripts/start.sh` | Lifecycle `start/stop/status/restart`; pid + log under `<dir>/logs/` |
 | `packaging/` | Release packaging: `pyproject.toml` + `build-wheel.sh` + `launcher.py` (per-platform PyPI wheels wrapping the Go binary; `factory-ai` console script pins `FUSION_FACTORY_AI_SIDECAR_PYTHON`) and `homebrew/factory-ai.rb` (tap formula, tarball sha256-stamped) |
 | `scripts/backup.sh` / `restore.sh` / `verify-restore.sh` | DR drill (M3a): online VACUUM INTO snapshot + manifest, manifest-verified restore with live-root guard (exit 2 without `--allow-live`), restore proof (manifest re-check + `config.validate` + full event hash-chain replay, "VERIFY OK <n>") |
@@ -437,6 +437,10 @@ reachability). `--http-addr off` / `FUSION_FACTORY_AI_HTTP_ADDR=off`
 disables the TCP plane for UDS-only deployments. The gateway registration
 leg (routing `:11432` consumers to the daemon) and the console direct-dial
 retirement consume this surface and are tracked downstream.
+
+## Factory stage surface (issue #30)
+
+The TCP plane serves `POST /v1/factory/stages/{stage}` (cowork factory_ring live source): a pure translation layer re-issuing each request as the mapped JSON-RPC method through `processLine` (scout=lead.list, admit=guard `guard.admit.material` proxy via the compliance client — whose shared-secret §12.1 support landed here after live probing showed every compliance call was unauthorized against a secret-bearing daemon, bid/build/deliver/accept=run.dispatch S1..S4, watch=project.get/list). Non-2xx = ring fail-visible; -32602/-32601→422, -32000→409. The ring points directly at the loopback plane (the cowork node sends no credential); the state machine is never advanced by the adapter.
 
 ## Boundaries
 

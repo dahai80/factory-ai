@@ -23,6 +23,10 @@ import (
 // compliance.* RPC contract.
 type Client struct {
 	SockPath string
+	// Secret is the guard §12.1 shared secret (params["secret"], constant-time
+	// checked daemon-side). Empty = unset secret (dev daemons skip the check).
+	// Resolution order lives with the wiring (env keyfile/keychain), not here.
+	Secret string
 }
 
 // NewClient returns a client for the guard daemon at sockPath.
@@ -67,11 +71,24 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 			return fmt.Errorf("compliance: set deadline: %w", err)
 		}
 	}
+	paramsAny := params
+	if m, ok := params.(map[string]any); ok {
+		// §12.1: the shared secret rides params["secret"] on every non-ping
+		// call; inject it here so callers never hand-roll it.
+		if c.Secret != "" {
+			clone := make(map[string]any, len(m)+1)
+			for k, v := range m {
+				clone[k] = v
+			}
+			clone["secret"] = c.Secret
+			paramsAny = clone
+		}
+	}
 	line, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
 		"method":  method,
-		"params":  params,
+		"params":  paramsAny,
 	})
 	if err != nil {
 		return fmt.Errorf("compliance: encode request: %w", err)
@@ -238,4 +255,34 @@ func short(s string) string {
 		return s[:12]
 	}
 	return s
+}
+
+// AdmitDecision is one guard.admit.material verdict (guard issue #62
+// contract): decision "admitted" | "blocked_scope", with the canonical
+// reason vocabulary (restricted / no_llm / local_only / unknown_scope)
+// present on blocks.
+type AdmitDecision struct {
+	Decision string `json:"decision"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// AdmitMaterial proxies the guard's material-scope admission gate — the
+// single authority for acquisition-material admission (factory stage surface,
+// factory-ai#30). kind "" defaults to the guard-side acquisition treatment.
+func (c *Client) AdmitMaterial(ctx context.Context, tenantID, source, kind string, facts json.RawMessage) (AdmitDecision, error) {
+	var out AdmitDecision
+	params := map[string]any{
+		"tenant_id": tenantID,
+		"source":    source,
+	}
+	if kind != "" {
+		params["kind"] = kind
+	}
+	if len(facts) > 0 {
+		params["facts"] = facts
+	}
+	if err := c.call(ctx, "guard.admit.material", params, &out); err != nil {
+		return AdmitDecision{}, err
+	}
+	return out, nil
 }

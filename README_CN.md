@@ -78,6 +78,26 @@ curl -s -X POST http://127.0.0.1:11519/ -d '{"jsonrpc":"2.0","id":1,"method":"rp
 `FUSION_FACTORY_AI_HTTP_ADDR=off`）可禁用 TCP 面，仅保留 UDS 部署。端口
 11519 已登记于 monorepo `architecture/port-registry.yaml`（business 段）。
 
+## Factory stage 面（cowork factory_ring 的 live source）
+
+TCP 面同时承载一个小型 REST 翻译层 `POST /v1/factory/stages/{stage}`
+（issue #30）：cowork `factory_ring` 模板的 live 模式向其投递
+`{"payload": {...}}`，任何非 2xx 即失败可见。适配器是**纯翻译层**——每个请求
+都在内部重放为映射后的 JSON-RPC 方法，校验、fail-closed 语义与错误码全部是
+守护进程自身的：
+
+| Stage | 映射 |
+| --- | --- |
+| `scout` | `lead.list`（只读；摄入仍由 email poller 自主完成） |
+| `admit` | guard 守护进程 `guard.admit.material` 代理（blocked_scope = 422）；未接 guard 后端时为类型化拒绝 |
+| `bid` / `build` / `deliver` / `accept` | `run.dispatch` stage `S1`/`S2`/`S3`/`S4`（payload 必须带 `project_id`） |
+| `watch` | `project.get`（payload 带 `project_id`）或 `project.list` |
+
+未知 stage 404；坏 body 400；JSON-RPC `-32602`/`-32601` 映射 422，`-32000`
+映射 409。ring 直连本面（`FUSION_FACTORY_API_URL=http://127.0.0.1:11519`——
+仅回环、免凭据；cowork node 不发送任何认证头）。适配器绝不推进状态机：
+`project.transition` 仍是唯一变更路径。
+
 ## 安装（PyPI / Homebrew）
 
 预编译发布走两个渠道，均自动解析 sidecar 解释器：

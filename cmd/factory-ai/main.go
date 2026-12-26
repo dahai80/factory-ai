@@ -326,6 +326,7 @@ func wireCommercial(ctx context.Context, st *store.Store, configRoot, dataDir st
 	var comp *compliance.Client
 	if _, err := os.Stat(guardSock); err == nil {
 		comp = compliance.NewClient(guardSock)
+		comp.Secret = resolveGuardSecret()
 		log.Printf("factory-ai: compliance settled to fusion-guard sock=%s", guardSock)
 	} else {
 		log.Printf("factory-ai: compliance backend absent: guard socket %s not found (compliance RPCs fail closed)", guardSock)
@@ -629,4 +630,17 @@ func main() {
 	if runErr != nil {
 		os.Exit(1)
 	}
+}
+
+// resolveGuardSecret reads the guard daemon's shared secret (§12.1): env
+// FUSION_GUARD_SHARED_SECRET first, then the dev keyfile the guard start.sh
+// persists. Empty = unset secret (the daemon skips the check in that mode).
+func resolveGuardSecret() string {
+	if v := strings.TrimSpace(os.Getenv("FUSION_GUARD_SHARED_SECRET")); v != "" {
+		return v
+	}
+	if raw, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".fusion-guard", "shared-secret")); err == nil {
+		return strings.TrimSpace(string(raw))
+	}
+	return ""
 }
