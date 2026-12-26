@@ -12,11 +12,11 @@ class FactoryAi < Formula
 
   # Prebuilt Go daemon per architecture; the sidecar runs in the venv below.
   if Hardware::CPU.arm?
-    url "https://github.com/dahai80/factory-ai/releases/download/v0.1.14/factory-ai-v0.1.14-darwin-arm64.tar.gz"
-    sha256 "6f3af88e9f959633f374e5e06319360d0f23e7aa1c7b1b3c565e3e3d7f2457f8"
+    url "https://github.com/dahai80/factory-ai/releases/download/v0.1.15/factory-ai-v0.1.15-darwin-arm64.tar.gz"
+    sha256 "5a964bc6b34c54b4bed0bb1262d203ed7336fafcfbb935e252af7e6eadd09faa"
   else
-    url "https://github.com/dahai80/factory-ai/releases/download/v0.1.14/factory-ai-v0.1.14-darwin-amd64.tar.gz"
-    sha256 "9227046185fd1af049fe6cd03012685dce88f6c793f2b66d9af52f2642208ef9"
+    url "https://github.com/dahai80/factory-ai/releases/download/v0.1.15/factory-ai-v0.1.15-darwin-amd64.tar.gz"
+    sha256 "0183fcc8efb4c4cfff986ab041135a7febab01603a7c38985539b94a6391c315"
   end
 
   # pyyaml builds from sdist against libyaml.
